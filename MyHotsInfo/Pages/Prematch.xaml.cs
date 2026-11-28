@@ -1,5 +1,6 @@
 ﻿using MyHotsInfo.Utils;
 using MyReplayLibrary;
+using MyReplayLibrary.Draft;
 
 namespace MyHotsInfo.Pages;
 
@@ -21,6 +22,68 @@ public partial class Prematch : ContentPage, IQueryAttributable {
         _svcp = svcp;
         _myNavigator = myNavigator;
         InitializeComponent();
+    }
+
+    /// <summary>Re-matches the draft's live profiles to the shown slots; unhooked when the page is rebuilt.</summary>
+    private Action? _profilesChanged;
+
+    /// <summary>
+    /// Shows each slot's saved profile, and keeps showing the profiles opened during this draft
+    /// on the slots they belong to as they come in.
+    /// </summary>
+    private async Task ShowProfiles(List<PrematchSlot> slots, DraftBoard board) {
+        if (_profilesChanged is not null) {
+            board.ProfilesChanged -= _profilesChanged;
+        }
+
+        // A slot's saved profile is that of its most recently met candidate that has one.
+        using var scope = _svcp.CreateScope();
+        var store = scope.ServiceProvider.GetRequiredService<ProfileStore>();
+        var saved = await store.Load([.. slots.SelectMany(s => s.AllCandidates.Select(c => c.BattleTag))]);
+        var savedBySlot = slots.ToDictionary(s => s,
+            s => s.AllCandidates.Select(c => saved.GetValueOrDefault(c.BattleTag)).FirstOrDefault(p => p is not null));
+
+        _profilesChanged = Show;
+        board.ProfilesChanged += _profilesChanged;
+        Show();
+        return;
+
+        void Show() {
+            var live = new Dictionary<PrematchSlot, LiveProfile>();
+            foreach (var profile in board.Profiles) {
+                if (SlotOf(profile) is { } slot) {
+                    live[slot] = profile;
+                }
+            }
+
+            foreach (var slot in slots) {
+                var old = savedBySlot[slot];
+                if (live.TryGetValue(slot, out var now)) {
+                    slot.Profile.Set(old?.Merge(now.Profile) ?? now.Profile, live: true);
+                }
+                else {
+                    slot.Profile.Set(old, live: false);
+                }
+            }
+        }
+
+        // By the tag of one of the slot's candidates; else by name; an unreadable name goes to
+        // the one slot whose name couldn't be read either, if there's just one.
+        PrematchSlot? SlotOf(LiveProfile profile) {
+            List<PrematchSlot> byTag = [.. slots.Where(s => s.CandidateTags.Contains(profile.Tag))];
+            if (byTag.Count > 1 && profile.Name is { } tagName) {
+                byTag = [.. byTag.Where(s => ProfileStore.NamesAlike(s.Name, tagName))];
+            }
+
+            if (byTag.Count == 1) {
+                return byTag[0];
+            }
+
+            List<PrematchSlot> byName = profile.Name is { } name
+                ? [.. slots.Where(s => !s.NameUnread && ProfileStore.NamesAlike(s.Name, name))]
+                : [.. slots.Where(s => s.NameUnread)];
+            return byName.Count == 1 ? byName[0] : null;
+        }
     }
 
     private void FoldedTapped(object? sender, TappedEventArgs e) {
@@ -63,6 +126,7 @@ public partial class Prematch : ContentPage, IQueryAttributable {
             var otherTeam = new PrematchTeam(known ? "Enemy team" : "Right team", known ? OtherTeamColor : UnknownTeamColor,
                 WithPicks(await BuildSlots(other), board.Theirs), board.Theirs);
             BindingContext = PrematchViewModel.Loaded(myTeam, otherTeam);
+            await ShowProfiles([.. myTeam.Slots, .. otherTeam.Slots], board);
 
             static List<PrematchSlot> WithPicks(List<PrematchSlot> slots, DraftBoardSide side) {
                 for (var i = 0; i < slots.Count && i < side.Picks.Length; i++) {
@@ -83,7 +147,7 @@ public partial class Prematch : ContentPage, IQueryAttributable {
 
             async Task<PrematchSlot> BuildSlot(string name) {
                 if (name == "") {
-                    return PrematchSlot.Plain("—", "Couldn't read name");
+                    return PrematchSlot.Unread();
                 }
 
                 if (myNames.Contains(name)) {

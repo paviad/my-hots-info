@@ -21,6 +21,15 @@
 
             <utils:HeroToImageConverter x:Key="HeroToImageConverter" />
 
+            <!-- A hero on a profile line: round portrait, with a count beside it when there is one -->
+            <DataTemplate x:Key="ProfileHeroTemplate" x:DataType="pages:ProfileHero">
+                <HorizontalStackLayout Spacing="1" Margin="0,0,4,0" ToolTipProperties.Text="{Binding ToolTip}">
+                    <Image Source="{Binding Hero, Converter={StaticResource HeroToImageConverter}, ConverterParameter='circle'}"
+                           WidthRequest="22" HeightRequest="22" />
+                    <Label Text="{Binding Count}" IsVisible="{Binding HasCount}" Style="{StaticResource Dim}" />
+                </HorizontalStackLayout>
+            </DataTemplate>
+
             <!-- A banned hero, crossed out; an empty frame until the ban is final -->
             <DataTemplate x:Key="BanTemplate" x:DataType="utils:DraftHeroSlot">
                 <Grid WidthRequest="40" HeightRequest="40" Margin="0,0,6,0">
@@ -94,6 +103,29 @@
                                 <TapGestureRecognizer Tapped="FoldedTapped" />
                             </Label.GestureRecognizers>
                         </Label>
+                        <!-- What their in-game profile showed -->
+                        <ContentView BindingContext="{Binding Profile}">
+                            <VerticalStackLayout x:DataType="pages:PrematchProfile" IsVisible="{Binding HasProfile}"
+                                                 Spacing="2" Margin="0,4,0,0">
+                                <HorizontalStackLayout Spacing="8">
+                                    <Label Text="{Binding Headline}" Style="{StaticResource Small}" />
+                                    <Label Text="{Binding Age}" Style="{StaticResource Dim}" />
+                                </HorizontalStackLayout>
+                                <HorizontalStackLayout Spacing="6">
+                                    <Label Text="Most played" Style="{StaticResource Dim}" IsVisible="{Binding HasMostPlayed}" />
+                                    <HorizontalStackLayout BindableLayout.ItemsSource="{Binding MostPlayed}"
+                                                           BindableLayout.ItemTemplate="{StaticResource ProfileHeroTemplate}"
+                                                           Margin="0,0,10,0" />
+                                    <Label Text="Top XP" Style="{StaticResource Dim}" IsVisible="{Binding HasTopXp}" />
+                                    <HorizontalStackLayout BindableLayout.ItemsSource="{Binding TopXp}"
+                                                           BindableLayout.ItemTemplate="{StaticResource ProfileHeroTemplate}"
+                                                           Margin="0,0,10,0" />
+                                    <Label Text="Recent" Style="{StaticResource Dim}" IsVisible="{Binding HasRecent}" />
+                                    <HorizontalStackLayout BindableLayout.ItemsSource="{Binding Recent}"
+                                                           BindableLayout.ItemTemplate="{StaticResource ProfileHeroTemplate}" />
+                                </HorizontalStackLayout>
+                            </VerticalStackLayout>
+                        </ContentView>
                     </VerticalStackLayout>
                 </Border>
                 </Grid>

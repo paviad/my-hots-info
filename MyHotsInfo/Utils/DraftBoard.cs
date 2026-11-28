@@ -10,8 +10,28 @@ namespace MyHotsInfo.Utils;
 /// thread.
 /// </summary>
 public class DraftBoard {
+    private readonly Dictionary<int, LiveProfile> _profiles = [];
+
     public DraftBoardSide Ours { get; } = new();
     public DraftBoardSide Theirs { get; } = new();
+
+    /// <summary>Profiles opened during this draft, one per player (by tag), with every tab read so far.</summary>
+    public IReadOnlyCollection<LiveProfile> Profiles => _profiles.Values;
+
+    /// <summary>Raised when <see cref="Profiles"/> changes.</summary>
+    public event Action? ProfilesChanged;
+
+    public void AddProfile(ProfileReading reading, DateTimeOffset at) {
+        if (reading.Tag is not { } tag) {
+            return;
+        }
+
+        var profile = SavedProfile.From(reading, at);
+        _profiles[tag] = _profiles.TryGetValue(tag, out var old)
+            ? new LiveProfile(reading.Name ?? old.Name, tag, old.Profile.Merge(profile))
+            : new LiveProfile(reading.Name, tag, profile);
+        ProfilesChanged?.Invoke();
+    }
 
     public void Apply(DraftEvent e) {
         switch (e) {
@@ -33,10 +53,18 @@ public class DraftBoard {
         foreach (var slot in Ours.All.Concat(Theirs.All)) {
             slot.Set(null, skipped: false);
         }
+
+        if (_profiles.Count > 0) {
+            _profiles.Clear();
+            ProfilesChanged?.Invoke();
+        }
     }
 
     private DraftBoardSide Side(DraftSide side) => side == DraftSide.Ours ? Ours : Theirs;
 }
+
+/// <summary>A profile opened during the draft. <see cref="Name"/> is null when it couldn't be read.</summary>
+public sealed record LiveProfile(string? Name, int Tag, SavedProfile Profile);
 
 /// <summary>One team's three bans and five picks, in screen order.</summary>
 public class DraftBoardSide {
@@ -75,8 +103,9 @@ public class DraftHeroSlot : INotifyPropertyChanged {
 }
 
 /// <summary>Runs the OBS draft watcher for the app's lifetime and posts what it sees to the <see cref="DraftBoard"/>.</summary>
-public class DraftWatch(ObsDraftWatcher watcher, DraftBoard board, ILogger<DraftWatch> logger) {
+public class DraftWatch(ObsDraftWatcher watcher, DraftBoard board, ProfileWatch profiles, ILogger<DraftWatch> logger) {
     public async Task RunAsync(CancellationToken cancellationToken) {
+        _ = profiles.RunAsync(cancellationToken);
         try {
             await Task.Run(() => watcher.RunAsync(OnEvent, null, cancellationToken), cancellationToken);
         }
@@ -89,10 +118,13 @@ public class DraftWatch(ObsDraftWatcher watcher, DraftBoard board, ILogger<Draft
     }
 
     private Task OnEvent(DraftEvent e) {
-        if (e is ProfileShown profile) {
-            // Not used yet.
-            profile.Frame.Dispose();
-            return Task.CompletedTask;
+        switch (e) {
+            case ProfileShown profile:
+                profiles.Add(profile);
+                return Task.CompletedTask;
+            case DraftStarted:
+                profiles.DraftStarted();
+                break;
         }
 
         logger.LogInformation("Draft: {event}", e);

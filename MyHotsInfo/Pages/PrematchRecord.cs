@@ -1,6 +1,7 @@
 ﻿using System.Collections.ObjectModel;
 using System.ComponentModel;
 using MyHotsInfo.Utils;
+using MyReplayLibrary.Draft;
 
 namespace MyHotsInfo.Pages;
 
@@ -45,7 +46,21 @@ public class PrematchSlot : INotifyPropertyChanged {
     /// <summary>The hero this player locked in, filled in live during the draft.</summary>
     public DraftHeroSlot Pick { get; set; } = new();
 
+    /// <summary>What the player's in-game profile showed, saved earlier or opened during this draft.</summary>
+    public PrematchProfile Profile { get; } = new();
+
+    /// <summary>The screen's name for this slot couldn't be read.</summary>
+    public bool NameUnread { get; private init; }
+
+    /// <summary>Every player this slot may be, folded ones included.</summary>
+    public IEnumerable<PrematchCandidate> AllCandidates => Candidates.Concat(_folded);
+
+    /// <summary>The tag numbers of the players this slot may be.</summary>
+    public IEnumerable<int> CandidateTags => AllCandidates.Select(c => c.TagNumber).OfType<int>();
+
     public static PrematchSlot Plain(string name, string status) => new(name, status, [], []);
+
+    public static PrematchSlot Unread() => new("—", "Couldn't read name", [], []) { NameUnread = true };
 
     /// <summary>Most recently met first; folds the one-time meetings when there are many.</summary>
     public static PrematchSlot WithCandidates(string name, List<PrematchCandidate> candidates, DateTime nowUtc) {
@@ -86,6 +101,8 @@ public record PrematchCandidate(
     /// <summary>The "#1234" part, since the name is already the slot's heading.</summary>
     public string Tag => BattleTag.Contains('#') ? BattleTag[BattleTag.IndexOf('#')..] : BattleTag;
 
+    public int? TagNumber => BattleTag.Contains('#') && int.TryParse(BattleTag[(BattleTag.IndexOf('#') + 1)..], out var n) ? n : null;
+
     public string LastMet {
         get {
             if (LastMetUtc is not { } t) {
@@ -106,4 +123,82 @@ public record PrematchCandidate(
 /// <summary>A hero the player played in your games, and how many of those games they won.</summary>
 public record PrematchHeroRecord(string Hero, int NumGames, int Wins) {
     public string ToolTip => $"{Hero}: won {Wins} of {NumGames} ({1.0 * Wins / NumGames:P0})";
+}
+
+/// <summary>
+/// The player's in-game profile, as one line for their card: rank, level and games, then the
+/// heroes they've played most ever, their top heroes by XP, and what they've played lately.
+/// </summary>
+public class PrematchProfile : INotifyPropertyChanged {
+    private const int RosterShown = 6;
+    private const int RecentShown = 4;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+
+    public bool HasProfile { get; private set; }
+
+    /// <summary>E.g. "Diamond 3 · level 1085 · 4,994 games".</summary>
+    public string? Headline { get; private set; }
+
+    /// <summary>When the profile was read, if not during this draft, e.g. "seen 3 days ago".</summary>
+    public string? Age { get; private set; }
+
+    public List<ProfileHero> MostPlayed { get; private set; } = [];
+    public List<ProfileHero> TopXp { get; private set; } = [];
+    public List<ProfileHero> Recent { get; private set; } = [];
+    public bool HasMostPlayed => MostPlayed.Count > 0;
+    public bool HasTopXp => TopXp.Count > 0;
+    public bool HasRecent => Recent.Count > 0;
+
+    /// <param name="live">Opened during this draft, so its age isn't worth showing.</param>
+    public void Set(SavedProfile? p, bool live) {
+        HasProfile = p is not null;
+        Headline = p is null
+            ? null
+            : string.Join(" · ", new[] {
+                p.Rank,
+                p.PlayerLevel is { } level ? $"level {level}" : null,
+                p.GamesPlayed is { } games ? $"{games:N0} games" : null,
+            }.OfType<string>());
+
+        var newest = p is null ? null : new[] { p.SummaryAt, p.RosterAt, p.MatchesAt }.Max();
+        Age = live || newest is not { } at ? null : $"seen {Ago(at)}";
+
+        MostPlayed = p?.MostPlayed.Select(h => new ProfileHero(h.Hero,
+            h.Games is { } g ? $"{h.Hero}: {g} games" : h.Hero, null)).ToList() ?? [];
+        TopXp = p?.Roster.Take(RosterShown).Select(h => new ProfileHero(h.Hero,
+            h.Level is { } l ? $"{h.Hero}: level {l}" : h.Hero, null)).ToList() ?? [];
+        Recent = p is null
+            ? []
+            : [
+                .. p.Matches.GroupBy(m => m.Hero)
+                    .OrderByDescending(g => g.Count())
+                    .Take(RecentShown)
+                    .Select(g => new ProfileHero(g.Key,
+                        $"{g.Key}: {g.Count()} of the last {p.Matches.Count} games, won {g.Count(m => m.Won == true)}",
+                        g.Count() > 1 ? $"×{g.Count()}" : null)),
+            ];
+
+        foreach (var name in new[] {
+                     nameof(HasProfile), nameof(Headline), nameof(Age), nameof(MostPlayed), nameof(TopXp), nameof(Recent),
+                     nameof(HasMostPlayed), nameof(HasTopXp), nameof(HasRecent),
+                 }) {
+            PropertyChanged?.Invoke(this, new(name));
+        }
+    }
+
+    private static string Ago(DateTimeOffset at) {
+        var days = (int)(DateTimeOffset.Now - at).TotalDays;
+        return days switch {
+            < 1 => "today",
+            < 2 => "yesterday",
+            < 60 => $"{days} days ago",
+            _ => at.ToLocalTime().ToString("MMM yyyy"),
+        };
+    }
+}
+
+/// <summary>A hero on a profile line: its portrait, a tooltip, and an optional count (e.g. "×5").</summary>
+public record ProfileHero(string Hero, string ToolTip, string? Count) {
+    public bool HasCount => Count is not null;
 }
