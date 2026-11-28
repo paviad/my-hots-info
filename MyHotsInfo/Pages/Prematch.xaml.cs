@@ -40,8 +40,6 @@ public partial class Prematch : ContentPage, IQueryAttributable {
         using var scope = _svcp.CreateScope();
         var store = scope.ServiceProvider.GetRequiredService<ProfileStore>();
         var saved = await store.Load([.. slots.SelectMany(s => s.AllCandidates.Select(c => c.BattleTag))]);
-        var savedBySlot = slots.ToDictionary(s => s,
-            s => s.AllCandidates.Select(c => saved.GetValueOrDefault(c.BattleTag)).FirstOrDefault(p => p is not null));
 
         _profilesChanged = Show;
         board.ProfilesChanged += _profilesChanged;
@@ -57,8 +55,12 @@ public partial class Prematch : ContentPage, IQueryAttributable {
             }
 
             foreach (var slot in slots) {
-                var old = savedBySlot[slot];
                 if (live.TryGetValue(slot, out var now)) {
+                    slot.Narrow(now.Tag);
+                }
+
+                var old = SavedOf(slot);
+                if (live.TryGetValue(slot, out now)) {
                     slot.Profile.Set(old?.Merge(now.Profile) ?? now.Profile, live: true);
                 }
                 else {
@@ -66,6 +68,9 @@ public partial class Prematch : ContentPage, IQueryAttributable {
                 }
             }
         }
+
+        SavedProfile? SavedOf(PrematchSlot slot) =>
+            slot.AllCandidates.Select(c => saved.GetValueOrDefault(c.BattleTag)).FirstOrDefault(p => p is not null);
 
         // By the tag of one of the slot's candidates; else by name; an unreadable name goes to
         // the one slot whose name couldn't be read either, if there's just one.

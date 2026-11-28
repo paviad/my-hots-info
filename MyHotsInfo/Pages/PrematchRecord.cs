@@ -36,11 +36,11 @@ public class PrematchSlot : INotifyPropertyChanged {
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public string Name { get; }
-    public string? Status { get; }
+    public string? Status { get; private set; }
     public bool HasStatus => Status is not null;
     public ObservableCollection<PrematchCandidate> Candidates { get; }
     public bool HasCandidates => Candidates.Count > 0;
-    public string? FoldedText { get; }
+    public string? FoldedText { get; private set; }
     public bool HasFolded => _folded.Count > 0;
 
     /// <summary>The hero this player locked in, filled in live during the draft.</summary>
@@ -73,6 +73,30 @@ public class PrematchSlot : INotifyPropertyChanged {
         var recentOnce = sorted.FirstOrDefault(c => c.NumGames == 1 && nowUtc - c.LastMetUtc < Recent);
         var shown = sorted.Where(c => c.NumGames > 1 || c == recentOnce).ToList();
         return new(name, status, shown, [.. sorted.Except(shown)]);
+    }
+
+    /// <summary>
+    /// The player's profile showed their tag: drops the other players with this name. A tag none
+    /// of them has is a player not met before.
+    /// </summary>
+    public void Narrow(int tag) {
+        var all = AllCandidates.ToList();
+        if (all.Count == 0 || all.All(c => c.TagNumber == tag)) {
+            return;
+        }
+
+        var match = all.FirstOrDefault(c => c.TagNumber == tag);
+        Candidates.Clear();
+        if (match is not null) {
+            Candidates.Add(match);
+        }
+
+        _folded.Clear();
+        Status = match is null ? $"#{tag} · no games together" : null;
+        FoldedText = null;
+        foreach (var name in new[] { nameof(Status), nameof(HasStatus), nameof(FoldedText), nameof(HasCandidates), nameof(HasFolded) }) {
+            PropertyChanged?.Invoke(this, new(name));
+        }
     }
 
     public void Expand() {
