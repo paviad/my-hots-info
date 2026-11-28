@@ -374,19 +374,18 @@ public sealed class DraftDetector : IDisposable {
             return;
         }
 
-        // Wait until the page stops animating: two samples in a row nearly the same.
-        using var tabs = new Mat(gray, DraftLayout.ProfileTabs);
-        using var tallTabs = tabs.Resize(new Size(DraftLayout.ProfileTabs.Width, DraftLayout.ProfileName.Height));
-        using var name = new Mat(gray, DraftLayout.ProfileName);
-        var key = new Mat();
-        Cv2.HConcat([tallTabs, name], key);
+        // A tab's content loads after its frame, so wait until the whole page has held still:
+        // three samples in a row nearly the same.
+        using var page = new Mat(gray, DraftLayout.ProfilePage);
+        var key = page.Resize(new Size(DraftLayout.ProfilePage.Width / 8, DraftLayout.ProfilePage.Height / 8), 0, 0, InterpolationFlags.Area);
 
-        _profileStable = _previousProfile is not null && MeanDifference(_previousProfile, key) < 4 ? _profileStable + 1 : 0;
+        _profileStable = _previousProfile is not null && MeanDifference(_previousProfile, key) < 2 ? _profileStable + 1 : 0;
         _previousProfile?.Dispose();
         _previousProfile = key;
 
-        // Report each player's page and each tab once.
-        if (_profileStable >= 1 && (_lastProfileKey is null || MeanDifference(_lastProfileKey, key) > 8)) {
+        // Report each settled page once: another player, another tab, or the same tab once more
+        // of it has loaded or it was scrolled.
+        if (_profileStable >= 2 && (_lastProfileKey is null || MeanDifference(_lastProfileKey, key) > 4)) {
             _lastProfileKey?.Dispose();
             _lastProfileKey = key.Clone();
             events.Add(new ProfileShown(time, frame.Clone()));

@@ -35,7 +35,18 @@ public sealed record ProfileReading(
     int? GamesPlayed = null,
     IReadOnlyList<MostPlayedHero>? MostPlayed = null,
     IReadOnlyList<RosterHero>? Roster = null,
-    IReadOnlyList<RecentMatch>? Matches = null);
+    IReadOnlyList<RecentMatch>? Matches = null) {
+    /// <summary>
+    /// The tag and the open tab's content were read. A tab shows its frame before its content,
+    /// so a page caught while loading reads as an empty Summary, Roster or Match History.
+    /// </summary>
+    public bool IsComplete => Tag is not null && Tab switch {
+        ProfileTab.Summary => MostPlayed is { Count: > 0 },
+        ProfileTab.Roster => Roster is { Count: > 0 },
+        ProfileTab.MatchHistory => Matches is { Count: > 0 },
+        _ => false,
+    };
+}
 
 /// <summary>
 /// Reads a player's in-game profile page (1920x1080 frame): the name and tag, and the Summary,
@@ -94,11 +105,14 @@ public sealed partial class ProfileReader : IDisposable {
         };
     }
 
+    /// <summary>Gaps between letters are narrower than this; the space before the '#' is wider.</summary>
+    private const int WordGap = 8;
+
     /// <summary>
     /// The name and the number after '#'; a name that isn't plain Latin text comes back null.
-    /// The name is pure white and the tag a little greyer, so the tag starts after the last
-    /// pure white column, and each is read on its own: read together, the '#' often comes out
-    /// as a digit.
+    /// Names have no spaces, so the first wide gap is the one before the '#'; the tag ends at
+    /// the next one (an icon may follow it). Name and tag are read apart: read together, the
+    /// '#' often comes out as a digit.
     /// </summary>
     internal (string? Name, int? Tag) ReadHeader(Mat frame) {
         using var region = new Mat(frame, Header);
@@ -107,17 +121,31 @@ public sealed partial class ProfileReader : IDisposable {
         using var columnMax = new Mat();
         Cv2.Reduce(value, columnMax, ReduceDimension.Row, ReduceTypes.Max, -1);
         columnMax.GetArray(out byte[] maxes);
-        var nameEnd = Array.FindLastIndex(maxes, v => v >= 250);
-        if (nameEnd < 0 || nameEnd + 10 >= Header.Width) {
+        var words = Words(maxes);
+        if (words.Count < 2) {
             return (null, null);
         }
 
+        var (nameStart, nameEnd) = words[0];
+        var (tagStart, tagEnd) = words[1];
+
+        // Narrow digits like "11" leave gaps as wide as a space, so the tag goes on through
+        // whatever follows at full height; an icon after it (e.g. a boost) is shorter.
+        var tagHeight = Height(value, words[1]);
+        foreach (var word in words.Skip(2)) {
+            if (Height(value, word) < 0.85 * tagHeight) {
+                break;
+            }
+
+            tagEnd = word.End;
+        }
+
         // Both glow; a cutoff just under their own brightness keeps the glow out of the letters.
-        var nameText = Text(frame, Header with { Width = nameEnd + 2 }, threshold: 220);
+        var nameText = Text(frame, new Rect(Header.X + nameStart - 3, Header.Y, nameEnd - nameStart + 6, Header.Height), threshold: 220);
         string tagText;
         _engine.SetVariable("tessedit_char_whitelist", "#0123456789");
         try {
-            tagText = Text(frame, Header with { X = Header.X + nameEnd + 4, Width = Header.Width - nameEnd - 4 }, threshold: 180);
+            tagText = Text(frame, new Rect(Header.X + tagStart - 3, Header.Y, tagEnd - tagStart + 6, Header.Height), threshold: 180);
         }
         finally {
             _engine.SetVariable("tessedit_char_whitelist", "");
@@ -127,6 +155,45 @@ public sealed partial class ProfileReader : IDisposable {
         var name = nameText.Trim();
         var plain = name.Length >= 2 && name.All(char.IsAsciiLetterOrDigit);
         return (plain ? name : null, tag.Success ? int.Parse(tag.Groups[1].Value) : null);
+    }
+
+    /// <summary>How many rows of the word's columns have lit pixels, top to bottom.</summary>
+    private static int Height(Mat value, (int Start, int End) word) {
+        using var columns = new Mat(value, new Rect(word.Start, 0, word.End - word.Start + 1, value.Rows));
+        using var rowMax = new Mat();
+        Cv2.Reduce(columns, rowMax, ReduceDimension.Column, ReduceTypes.Max, -1);
+        rowMax.GetArray(out byte[] rows);
+        var top = Array.FindIndex(rows, v => v > 150);
+        var bottom = Array.FindLastIndex(rows, v => v > 150);
+        return top < 0 ? 0 : bottom - top + 1;
+    }
+
+    /// <summary>Runs of lit columns (brighter than the page) separated by at least <see cref="WordGap"/> dark ones.</summary>
+    private static List<(int Start, int End)> Words(byte[] columnMax) {
+        var words = new List<(int Start, int End)>();
+        int? start = null;
+        var lastLit = -1;
+        for (var x = 0; x < columnMax.Length; x++) {
+            if (columnMax[x] <= 150) {
+                continue;
+            }
+
+            if (start is null) {
+                start = x;
+            }
+            else if (x - lastLit - 1 >= WordGap) {
+                words.Add((start.Value, lastLit));
+                start = x;
+            }
+
+            lastLit = x;
+        }
+
+        if (start is not null) {
+            words.Add((start.Value, lastLit));
+        }
+
+        return words;
     }
 
     internal static ProfileTab OpenTab(Mat frame) {
@@ -155,12 +222,33 @@ public sealed partial class ProfileReader : IDisposable {
                 Number(Text(frame, new Rect(x, 588, 180, 20), CardSubText))));
         }
 
-        var rank = Regex.Replace(Text(frame, RankText), @"[^A-Za-z0-9 ]", "").Trim();
         return new(name, tag, ProfileTab.Summary,
             PlayerLevel: Digits(frame, PlayerLevelText),
-            Rank: rank.Length > 0 ? rank : null,
+            Rank: Rank(Text(frame, RankText)),
             GamesPlayed: Number(Text(frame, GamesPlayedText)),
             MostPlayed: mostPlayed);
+    }
+
+    private static readonly string[] Leagues = ["Bronze", "Silver", "Gold", "Platinum", "Diamond", "Master", "Grandmaster"];
+
+    /// <summary>
+    /// The Storm League rank, e.g. "Silver 5", its league's name set right when misread
+    /// ("SHver 5"); null when the text isn't a league.
+    /// </summary>
+    private static string? Rank(string text) {
+        var parts = Regex.Replace(text, @"[^A-Za-z0-9 ]", " ").Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (parts.Length == 0) {
+            return null;
+        }
+
+        var word = parts[0].ToLowerInvariant();
+        var league = Leagues.MaxBy(l => HeroNameMatcher.Similarity(l.ToLowerInvariant(), word))!;
+        if (HeroNameMatcher.Similarity(league.ToLowerInvariant(), word) < 0.6) {
+            return null;
+        }
+
+        var tier = parts.Skip(1).FirstOrDefault(p => p.All(char.IsAsciiDigit));
+        return tier is null ? league : $"{league} {tier}";
     }
 
     /// <summary>

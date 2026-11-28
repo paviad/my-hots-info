@@ -124,14 +124,16 @@ public sealed class DraftDetectorTests : IDisposable {
         using var profile = Frame("profile");
         using var early = Frame("early");
 
+        // Three samples in a row nearly the same: the page has loaded.
         Assert.Empty(detector.Process(profile, TimeSpan.FromSeconds(30)).OfType<ProfileShown>());
-        var shown = detector.Process(profile, TimeSpan.FromSeconds(30.25)).OfType<ProfileShown>().ToList();
+        Assert.Empty(detector.Process(profile, TimeSpan.FromSeconds(30.25)).OfType<ProfileShown>());
+        var shown = detector.Process(profile, TimeSpan.FromSeconds(30.5)).OfType<ProfileShown>().ToList();
         Assert.Single(shown);
         Assert.Equal(new Size(1920, 1080), shown[0].Frame.Size());
         shown[0].Frame.Dispose();
 
         // Still the same page: not reported again.
-        Assert.Empty(detector.Process(profile, TimeSpan.FromSeconds(30.5)).OfType<ProfileShown>());
+        Assert.Empty(detector.Process(profile, TimeSpan.FromSeconds(30.75)).OfType<ProfileShown>());
         Assert.Empty(detector.Process(early, TimeSpan.FromSeconds(31)).OfType<ProfileShown>());
     }
 

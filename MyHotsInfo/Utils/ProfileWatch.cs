@@ -70,7 +70,7 @@ public class ProfileWatch(DraftBoard board, IServiceProvider services, ILogger<P
                 }
 
                 logger.LogInformation("Profile: {name} #{tag} {tab}", reading.Name, reading.Tag, reading.Tab);
-                if (reading.Tag is null || reading.Tab == ProfileTab.Other) {
+                if (!reading.IsComplete) {
                     continue;
                 }
 

@@ -34,6 +34,17 @@ public sealed class ProfileReaderTests : IDisposable {
         ], p.MostPlayed!);
     }
 
+    [Theory]
+    // "#118543": the two narrow 1s leave a gap as wide as the space before the '#'.
+    [InlineData("bluehydra", "BlueHydra", 118543, "Silver 5")]
+    // "#2165" is followed by a boost icon.
+    [InlineData("kikkuru", "Kikkuru", 2165, "Silver 3")]
+    public void Name_and_tag_of_a_live_draft_profile(string fixture, string name, int tag, string rank) {
+        var p = Read(fixture);
+        Assert.Equal((name, tag, ProfileTab.Summary, rank), (p.Name, p.Tag, p.Tab, p.Rank));
+        Assert.True(p.IsComplete);
+    }
+
     [Fact]
     public void Roster_tab() {
         var p = Read("roster");

@@ -41,8 +41,8 @@ public static class DraftLayout {
     /// <summary>The profile page's tab strip (Summary | Progression | Roster | ...).</summary>
     public static readonly Rect ProfileTabs = new(340, 222, 520, 36);
 
-    /// <summary>The player's name and tag at the top of the profile page.</summary>
-    public static readonly Rect ProfileName = new(470, 150, 430, 45);
+    /// <summary>The profile window, from its title bar down.</summary>
+    public static readonly Rect ProfilePage = new(305, 130, 1310, 820);
 
     public static bool IsOurs(int playerSlot) => playerSlot < 5;
 
