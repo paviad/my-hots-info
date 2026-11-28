@@ -5,6 +5,7 @@ using MyHotsInfo.Pages;
 using MyHotsInfo.Utils;
 using MyReplayLibrary;
 using MyReplayLibrary.Data;
+using MyReplayLibrary.Draft;
 using MyReplayLibrary.Obs;
 
 namespace MyHotsInfo;
@@ -53,6 +54,9 @@ public static class MauiProgram {
         builder.Services.AddSingleton<MyNavigator>();
         builder.Services.AddSingleton(new GameRecorderOptions());
         builder.Services.AddSingleton<GameRecorder>();
+        builder.Services.AddSingleton<ObsDraftWatcher>();
+        builder.Services.AddSingleton<DraftBoard>();
+        builder.Services.AddSingleton<DraftWatch>();
 
         var mauiApp = builder.Build();
 

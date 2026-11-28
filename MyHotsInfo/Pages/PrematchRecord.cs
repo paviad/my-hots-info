@@ -1,10 +1,11 @@
 ﻿using System.Collections.ObjectModel;
 using System.ComponentModel;
+using MyHotsInfo.Utils;
 
 namespace MyHotsInfo.Pages;
 
-/// <summary>One side of the draft or loading screen.</summary>
-public record PrematchTeam(string Title, Color Accent, List<PrematchSlot> Slots);
+/// <summary>One side of the draft or loading screen, with its bans and picks as the draft goes.</summary>
+public record PrematchTeam(string Title, Color Accent, List<PrematchSlot> Slots, DraftBoardSide Draft);
 
 /// <summary>
 /// One player slot. A name can belong to several players in the database, and nothing on the
@@ -40,6 +41,9 @@ public class PrematchSlot : INotifyPropertyChanged {
     public bool HasCandidates => Candidates.Count > 0;
     public string? FoldedText { get; }
     public bool HasFolded => _folded.Count > 0;
+
+    /// <summary>The hero this player locked in, filled in live during the draft.</summary>
+    public DraftHeroSlot Pick { get; set; } = new();
 
     public static PrematchSlot Plain(string name, string status) => new(name, status, [], []);
 

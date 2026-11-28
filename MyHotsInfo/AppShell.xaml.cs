@@ -139,6 +139,7 @@ public partial class AppShell : Shell, IDisposable {
 
     private async Task InitAsync() {
         await InitDbPath();
+        _ = _svcp.GetRequiredService<DraftWatch>().RunAsync(_tks.Token);
         await RestartScanAsync();
     }
 
@@ -206,6 +207,7 @@ public partial class AppShell : Shell, IDisposable {
 
     /// <summary>A replay the game just saved: the game is over, so its summary is shown.</summary>
     private Task ReplayCallback(int replayId) {
+        MainThread.BeginInvokeOnMainThread(_svcp.GetRequiredService<DraftBoard>().Clear);
         _myNavigator.GoToReplay(replayId);
         BringToFront();
         return Task.CompletedTask;

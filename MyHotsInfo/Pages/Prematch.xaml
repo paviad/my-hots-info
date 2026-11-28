@@ -4,6 +4,7 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2009/xaml"
              xmlns:controls="clr-namespace:MyHotsInfo.Controls"
              xmlns:pages="clr-namespace:MyHotsInfo.Pages"
+             xmlns:utils="clr-namespace:MyHotsInfo.Utils"
              x:DataType="pages:PrematchViewModel"
              Title="Prematch"
              x:Class="MyHotsInfo.Pages.Prematch">
@@ -18,8 +19,38 @@
                 <Setter Property="TextColor" Value="{StaticResource Gray400}" />
             </Style>
 
+            <utils:HeroToImageConverter x:Key="HeroToImageConverter" />
+
+            <!-- A banned hero, crossed out; an empty frame until the ban is final -->
+            <DataTemplate x:Key="BanTemplate" x:DataType="utils:DraftHeroSlot">
+                <Grid WidthRequest="40" HeightRequest="40" Margin="0,0,6,0">
+                    <Border StrokeThickness="1" Stroke="{StaticResource Gray600}" StrokeShape="RoundRectangle 4"
+                            StrokeDashArray="3,2" IsVisible="{Binding IsEmpty}" />
+                    <Border StrokeThickness="0" StrokeShape="RoundRectangle 4" IsVisible="{Binding HasHero}"
+                            ToolTipProperties.Text="{Binding Hero}">
+                        <Image Source="{Binding Hero, Converter={StaticResource HeroToImageConverter}}"
+                               Aspect="AspectFill" Opacity="0.55" />
+                    </Border>
+                    <Line X1="6" Y1="34" X2="34" Y2="6" Stroke="#E5484D" StrokeThickness="3" IsVisible="{Binding HasHero}" />
+                    <Label Text="none" Style="{StaticResource Dim}" IsVisible="{Binding Skipped}"
+                           HorizontalOptions="Center" ToolTipProperties.Text="No ban" />
+                </Grid>
+            </DataTemplate>
+
             <DataTemplate x:Key="SlotTemplate" x:DataType="pages:PrematchSlot">
-                <Border Padding="10,6" Margin="0,0,0,6" StrokeThickness="1" Stroke="{StaticResource Gray600}"
+                <Grid ColumnDefinitions="48,*" ColumnSpacing="8" Margin="0,0,0,6">
+                <!-- The hero this player locked in; an empty frame until then -->
+                <ContentView VerticalOptions="Start" BindingContext="{Binding Pick}">
+                    <Grid WidthRequest="48" HeightRequest="48" x:DataType="utils:DraftHeroSlot">
+                        <Border StrokeThickness="1" Stroke="{StaticResource Gray600}" StrokeShape="RoundRectangle 4"
+                                StrokeDashArray="3,2" IsVisible="{Binding IsEmpty}" />
+                        <Border StrokeThickness="0" StrokeShape="RoundRectangle 4" IsVisible="{Binding HasHero}"
+                                ToolTipProperties.Text="{Binding Hero}">
+                            <Image Source="{Binding Hero, Converter={StaticResource HeroToImageConverter}}" Aspect="AspectFill" />
+                        </Border>
+                    </Grid>
+                </ContentView>
+                <Border Grid.Column="1" Padding="10,6" StrokeThickness="1" Stroke="{StaticResource Gray600}"
                         StrokeShape="RoundRectangle 4">
                     <VerticalStackLayout Spacing="2">
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
@@ -65,6 +96,7 @@
                         </Label>
                     </VerticalStackLayout>
                 </Border>
+                </Grid>
             </DataTemplate>
         </ResourceDictionary>
     </ContentPage.Resources>
@@ -80,8 +112,13 @@
                         <Label Text="{Binding MyTeam.Title}" TextColor="{Binding MyTeam.Accent}"
                                FontSize="16" FontAttributes="Bold" />
                         <BoxView HeightRequest="2" Color="{Binding MyTeam.Accent}" Margin="0,4,0,8" />
-                        <!-- Same columns as the candidate rows; the margin is the card's padding plus border -->
-                        <Grid ColumnDefinitions="68,72,72,84,*" ColumnSpacing="8" Margin="11,0,11,4">
+                        <HorizontalStackLayout Spacing="8" Margin="0,0,0,10">
+                            <Label Text="Bans" Style="{StaticResource Dim}" WidthRequest="48" />
+                            <HorizontalStackLayout BindableLayout.ItemsSource="{Binding MyTeam.Draft.Bans}"
+                                                   BindableLayout.ItemTemplate="{StaticResource BanTemplate}" />
+                        </HorizontalStackLayout>
+                        <!-- Same columns as the candidate rows; the margin is the pick portrait, the card's padding and border -->
+                        <Grid ColumnDefinitions="68,72,72,84,*" ColumnSpacing="8" Margin="67,0,11,4">
                             <Label Grid.Column="1" Text="With you" Style="{StaticResource Dim}"
                                    ToolTipProperties.Text="Games on your team · share you won" />
                             <Label Grid.Column="2" Text="Against" Style="{StaticResource Dim}"
@@ -97,8 +134,13 @@
                         <Label Text="{Binding OtherTeam.Title}" TextColor="{Binding OtherTeam.Accent}"
                                FontSize="16" FontAttributes="Bold" />
                         <BoxView HeightRequest="2" Color="{Binding OtherTeam.Accent}" Margin="0,4,0,8" />
-                        <!-- Same columns as the candidate rows; the margin is the card's padding plus border -->
-                        <Grid ColumnDefinitions="68,72,72,84,*" ColumnSpacing="8" Margin="11,0,11,4">
+                        <HorizontalStackLayout Spacing="8" Margin="0,0,0,10">
+                            <Label Text="Bans" Style="{StaticResource Dim}" WidthRequest="48" />
+                            <HorizontalStackLayout BindableLayout.ItemsSource="{Binding OtherTeam.Draft.Bans}"
+                                                   BindableLayout.ItemTemplate="{StaticResource BanTemplate}" />
+                        </HorizontalStackLayout>
+                        <!-- Same columns as the candidate rows; the margin is the pick portrait, the card's padding and border -->
+                        <Grid ColumnDefinitions="68,72,72,84,*" ColumnSpacing="8" Margin="67,0,11,4">
                             <Label Grid.Column="1" Text="With you" Style="{StaticResource Dim}"
                                    ToolTipProperties.Text="Games on your team · share you won" />
                             <Label Grid.Column="2" Text="Against" Style="{StaticResource Dim}"

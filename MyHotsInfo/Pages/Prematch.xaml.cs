@@ -55,11 +55,22 @@ public partial class Prematch : ContentPage, IQueryAttributable {
             var known = meLeft != meRight;
             var (mine, other) = meRight && !meLeft ? (right, left) : (left, right);
 
+            // The draft detector knows our team as the draft screen's left side, which is the
+            // owner's team; slots keep the screen's top-to-bottom order.
+            var board = _svcp.GetRequiredService<DraftBoard>();
             var myTeam = new PrematchTeam(known ? "Your team" : "Left team", known ? MyTeamColor : UnknownTeamColor,
-                await BuildSlots(mine));
+                WithPicks(await BuildSlots(mine), board.Ours), board.Ours);
             var otherTeam = new PrematchTeam(known ? "Enemy team" : "Right team", known ? OtherTeamColor : UnknownTeamColor,
-                await BuildSlots(other));
+                WithPicks(await BuildSlots(other), board.Theirs), board.Theirs);
             BindingContext = PrematchViewModel.Loaded(myTeam, otherTeam);
+
+            static List<PrematchSlot> WithPicks(List<PrematchSlot> slots, DraftBoardSide side) {
+                for (var i = 0; i < slots.Count && i < side.Picks.Length; i++) {
+                    slots[i].Pick = side.Picks[i];
+                }
+
+                return slots;
+            }
 
             async Task<List<PrematchSlot>> BuildSlots(List<string> names) {
                 List<PrematchSlot> rc = [];
