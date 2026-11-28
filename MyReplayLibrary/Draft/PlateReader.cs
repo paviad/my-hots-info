@@ -24,6 +24,11 @@ public sealed class PlateReader : IDisposable {
     public (string Hero, double Score, string Text) Read(Mat frame, int playerSlot) {
         using var crop = Straighten(frame, playerSlot);
         using var clean = Clean(crop);
+        return ReadText(clean);
+    }
+
+    /// <summary>The hero named by a line of black capitals on white, how sure the match is (0-1), and the raw text.</summary>
+    public (string Hero, double Score, string Text) ReadText(Mat clean) {
         Cv2.ImEncode(".png", clean, out var png);
         using var pix = Pix.LoadFromMemory(png);
         using var page = _engine.Process(pix);

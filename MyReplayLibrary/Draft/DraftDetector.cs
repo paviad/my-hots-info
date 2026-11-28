@@ -11,9 +11,16 @@ namespace MyReplayLibrary.Draft;
 /// pick's plate stays dark. The hero is read from the plate's text, which skins don't change.
 /// </para>
 /// <para>
-/// Bans: the slot shows whatever hero the banning team hovers, inside a border that pulses until
-/// the turn ends; then the slot dims. A ban is final once the pulsing stops, and the hero is
-/// matched from the last full-brightness views of the slot against the app's portraits.
+/// Bans: about a second after a ban locks, a "&lt;HERO&gt; BANNED" banner appears; the hero's
+/// name is read off it, or matched from the slot's portrait when the text is unclear. The ban
+/// goes to the slot whose border is pulsing (the banning team's), or else to the next free slot
+/// of the team whose name plates glow (the team acting). When no banner shows, e.g. because the
+/// game was out of focus and its picture froze, a ban is final once its slot stops pulsing, which
+/// happens only when the turn passes, several seconds later.
+/// </para>
+/// <para>
+/// A draft screen with nothing banned or picked, after a draft that had both, is a new draft:
+/// the last one was dodged and the next match was found quickly.
 /// </para>
 /// <para>
 /// Profiles: the profile page's tab strip is in a fixed place. Once the page holds still it is
@@ -36,6 +43,20 @@ public sealed class DraftDetector : IDisposable {
 
     private const double BanMinScore = 0.55;
 
+    /// <summary>A banner name read this well is taken as is.</summary>
+    private const double BannerSure = 0.9;
+
+    /// <summary>A banner name read at least this well is taken unless the portrait match is confident.</summary>
+    private const double BannerMinScore = 0.8;
+
+    private const double PortraitSure = 0.75;
+
+    /// <summary>How recently a ban slot's border must have lit up for the slot to count as the one banning.</summary>
+    private static readonly TimeSpan PulseRecent = TimeSpan.FromSeconds(2);
+
+    /// <summary>How long an empty draft screen must last, after a draft with lock-ins, to count as a new draft.</summary>
+    private static readonly TimeSpan EmptyForNewDraft = TimeSpan.FromSeconds(2);
+
     /// <summary>How long the draft stays "on" after its screen was last recognised.</summary>
     private static readonly TimeSpan DraftGrace = TimeSpan.FromSeconds(20);
 
@@ -47,6 +68,7 @@ public sealed class DraftDetector : IDisposable {
     private readonly Mat _draftButtons = LoadTemplate("draft-buttons.png", gray: true);
     private readonly Mat _profileTabs = LoadTemplate("profile-tabs.png", gray: true);
     private readonly Mat _banLogo = LoadTemplate("ban-logo.png", gray: true);
+    private readonly Mat _banned = LoadTemplate("banned.png", gray: true);
 
     private TimeSpan? _lastDraft;
     private DraftState _draft = new();
@@ -76,15 +98,18 @@ public sealed class DraftDetector : IDisposable {
         var events = new List<DraftEvent>();
         CheckProfile(f, gray, time, events);
 
+        using var hsv = f.CvtColor(ColorConversionCodes.BGR2HSV);
         if (Matches(gray, DraftLayout.DraftButtons, _draftButtons, 0.7)) {
             if (_lastDraft is not { } last || time - last > DraftOver) {
                 if (_lastDraft is { } previous && !_draft.Finished) {
                     Finish(events, previous);
                 }
 
-                _draft.Dispose();
-                _draft = new();
-                events.Add(new DraftStarted(time));
+                StartDraft(events, time);
+            }
+            else if (IsRestarted(gray, hsv, time)) {
+                // The last draft was dodged and the next one started before it timed out.
+                StartDraft(events, time);
             }
 
             _lastDraft = time;
@@ -102,8 +127,9 @@ public sealed class DraftDetector : IDisposable {
             return events;
         }
 
-        using var hsv = f.CvtColor(ColorConversionCodes.BGR2HSV);
         CheckPicks(f, hsv, time, events);
+        UpdateActingTeam(hsv);
+        CheckBanner(f, time, events);
         CheckBans(f, gray, hsv, time, events);
         return events;
     }
@@ -124,6 +150,7 @@ public sealed class DraftDetector : IDisposable {
         _draftButtons.Dispose();
         _profileTabs.Dispose();
         _banLogo.Dispose();
+        _banned.Dispose();
         _lastProfileKey?.Dispose();
         _previousProfile?.Dispose();
         _draft.Dispose();
@@ -157,6 +184,118 @@ public sealed class DraftDetector : IDisposable {
         }
     }
 
+    private void StartDraft(List<DraftEvent> events, TimeSpan time) {
+        _draft.Dispose();
+        _draft = new();
+        events.Add(new DraftStarted(time));
+    }
+
+    /// <summary>
+    /// The draft had lock-ins, yet the screen has shown no ban and no locked pick for a while: a
+    /// new draft has begun.
+    /// </summary>
+    private bool IsRestarted(Mat gray, Mat hsv, TimeSpan time) {
+        var d = _draft;
+        var hadLocks = d.Picked.Any(p => p) || d.Bans.Any(b => b.Done);
+        var empty = hadLocks
+                    && Enumerable.Range(0, 6).All(s => {
+                        using var crop = new Mat(gray, DraftLayout.BanCrop(s));
+                        return IsEmpty(crop);
+                    })
+                    && Enumerable.Range(0, 10).All(s => !PlateLocked(hsv, s));
+        if (!empty) {
+            d.EmptySince = null;
+            return false;
+        }
+
+        d.EmptySince ??= time;
+        return time - d.EmptySince >= EmptyForNewDraft;
+    }
+
+    /// <summary>The team taking its turn has its unlocked name plates glowing in its colour.</summary>
+    private void UpdateActingTeam(Mat hsv) {
+        var d = _draft;
+        var ours = Enumerable.Range(0, 5).Count(s => !d.Picked[s] && PlateGlows(hsv, s));
+        var theirs = Enumerable.Range(5, 5).Count(s => !d.Picked[s] && PlateGlows(hsv, s));
+        if (ours > 0 && theirs == 0) {
+            d.Acting = DraftSide.Ours;
+        }
+        else if (theirs > 0 && ours == 0) {
+            d.Acting = DraftSide.Theirs;
+        }
+    }
+
+    /// <summary>Reports a ban as soon as its "BANNED" banner shows.</summary>
+    private void CheckBanner(Mat frame, TimeSpan time, List<DraftEvent> events) {
+        var d = _draft;
+        var (score, at) = BanBanner.Find(frame, _banned);
+        var showing = score > (d.BannerOn ? BanBanner.OffScore : BanBanner.OnScore);
+        if (showing && !d.BannerOn) {
+            d.BannerPending = true;
+        }
+
+        d.BannerOn = showing;
+        if (!showing) {
+            d.BannerPending = false;
+        }
+
+        if (!d.BannerPending || BanningSlot(time) is not { } s) {
+            return;
+        }
+
+        d.BannerPending = false;
+        var (hero, heroScore) = ("", 0.0);
+        using (var name = BanBanner.NameCrop(frame, at, _banned.Size())) {
+            if (name is not null) {
+                (hero, heroScore, _) = _plates.ReadText(name);
+            }
+        }
+
+        if (heroScore < BannerSure) {
+            // Not a clean read: a confident portrait match wins, else the banner if it's close.
+            using var crop = new Mat(frame, DraftLayout.BanCrop(s));
+            var (portrait, portraitScore) = _portraits.Identify(crop);
+            if (portraitScore >= PortraitSure || heroScore < BannerMinScore) {
+                (hero, heroScore) = (portrait, portraitScore);
+            }
+        }
+
+        d.Bans[s].Done = true;
+        d.Bans[s].Unresolved = false;
+        events.Add(new BanLocked(time, DraftLayout.IsOurBan(s) ? DraftSide.Ours : DraftSide.Theirs, s, hero, heroScore));
+    }
+
+    /// <summary>
+    /// The ban slot a banner belongs to: the one whose border is pulsing (preferring the acting
+    /// team's, if both teams' are), else the acting team's next free slot. Null when unknown yet.
+    /// </summary>
+    private int? BanningSlot(TimeSpan time) {
+        var d = _draft;
+        var pulsing = Enumerable.Range(0, 6)
+            .Where(s => d.Bans[s] is { Done: false, Active: true } && RecentPeak(d.Bans[s], time) > 100)
+            .ToList();
+        if (pulsing.Count > 1 && d.Acting is { } acting) {
+            var actingOnes = pulsing.Where(s => DraftLayout.IsOurBan(s) == (acting == DraftSide.Ours)).ToList();
+            if (actingOnes.Count > 0) {
+                pulsing = actingOnes;
+            }
+        }
+
+        if (pulsing.Count > 0) {
+            return pulsing.MaxBy(s => RecentPeak(d.Bans[s], time));
+        }
+
+        if (d.Acting is not { } side) {
+            return null;
+        }
+
+        var first = side == DraftSide.Ours ? 0 : 3;
+        return Enumerable.Range(first, 3).Where(s => !d.Bans[s].Done).Cast<int?>().FirstOrDefault();
+    }
+
+    private static double RecentPeak(BanSlot slot, TimeSpan time) =>
+        slot.Border.Where(b => time - b.Time <= PulseRecent).Select(b => b.Brightness).DefaultIfEmpty(0).Max();
+
     private void CheckBans(Mat frame, Mat gray, Mat hsv, TimeSpan time, List<DraftEvent> events) {
         var d = _draft;
         for (var s = 0; s < 6; s++) {
@@ -174,7 +313,11 @@ public sealed class DraftDetector : IDisposable {
             var cropRect = DraftLayout.BanCrop(s);
             using var grayCrop = new Mat(gray, cropRect);
 
-            if (peak > 100 && !IsEmpty(grayCrop)) {
+            // A pulsing border swings widely and peaks bright; a settled one stays dim, though
+            // some heroes' portraits keep it a little above the usual.
+            var quiet = peak < 85 || (peak < 100 && peak - slot.Border.Min(b => b.Brightness) < 20);
+
+            if (peak > 100 && !quiet && !IsEmpty(grayCrop)) {
                 slot.Active = true;
                 if (!Matches(grayCrop, _banLogo, 0.4)) {
                     var crop = new Mat(frame, cropRect).Clone();
@@ -182,7 +325,7 @@ public sealed class DraftDetector : IDisposable {
                     slot.AddView(Cv2.Mean(cropHsv).Val2, crop);
                 }
             }
-            else if (slot.Active && time - slot.FirstBorderTime(time) >= BanWindow - TimeSpan.FromSeconds(0.5) && peak < 85) {
+            else if (slot.Active && time - slot.FirstBorderTime(time) >= BanWindow - TimeSpan.FromSeconds(0.5) && quiet) {
                 var (hero, score) = IdentifyBan(slot);
                 if (score < BanMinScore) {
                     // Probably the turn hasn't really started (a dim placeholder); wait for more.
@@ -254,6 +397,12 @@ public sealed class DraftDetector : IDisposable {
         using var patch = new Mat(hsv, DraftLayout.PlatePatch(slot));
         var (s, v) = (Median(patch, 1), Median(patch, 2));
         return v > 150 && s < 150;
+    }
+
+    /// <summary>An unlocked plate lit in its team's colour while that team takes its turn.</summary>
+    private static bool PlateGlows(Mat hsv, int slot) {
+        using var patch = new Mat(hsv, DraftLayout.PlatePatch(slot));
+        return Median(patch, 1) > 170 && Median(patch, 2) > 65;
     }
 
     private static double BorderBrightness(Mat hsv, int slot) {
@@ -357,6 +506,17 @@ public sealed class DraftDetector : IDisposable {
         public List<PendingPick> PendingPicks { get; } = [];
         public BanSlot[] Bans { get; } = [.. Enumerable.Range(0, 6).Select(_ => new BanSlot())];
         public bool Finished { get; set; }
+
+        /// <summary>The team whose turn it is, as last seen by its glowing plates.</summary>
+        public DraftSide? Acting { get; set; }
+
+        public bool BannerOn { get; set; }
+
+        /// <summary>A banner appeared whose ban hasn't been assigned to a slot yet.</summary>
+        public bool BannerPending { get; set; }
+
+        /// <summary>Since when the screen has shown nothing banned or picked, after lock-ins.</summary>
+        public TimeSpan? EmptySince { get; set; }
 
         public void Dispose() {
             foreach (var b in Bans) {

@@ -29,6 +29,12 @@ public static class DraftLayout {
     /// <summary>Half the side of the square cut from the middle of a ban slot to identify the hero.</summary>
     public const int BanCropHalf = 18;
 
+    /// <summary>
+    /// Where the "&lt;HERO&gt; BANNED" banner's text can be; it slides in, and its position
+    /// depends on the name's length.
+    /// </summary>
+    public static readonly Rect BannerText = new(500, 540, 1000, 250);
+
     /// <summary>The Loadout / Abilities / Talents buttons, only shown on the draft screen.</summary>
     public static readonly Rect DraftButtons = new(50, 930, 270, 120);
 

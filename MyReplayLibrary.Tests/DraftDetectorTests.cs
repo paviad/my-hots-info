@@ -75,6 +75,50 @@ public sealed class DraftDetectorTests : IDisposable {
     }
 
     [Fact]
+    public void A_ban_is_reported_when_its_banner_shows() {
+        using var detector = new DraftDetector();
+        using var banned = Frame("banned");
+        var events = new List<DraftEvent>();
+        for (var i = 0; i < 4; i++) {
+            events.AddRange(detector.Process(banned, TimeSpan.FromSeconds(146 + i * 0.25)));
+        }
+
+        var ban = Assert.Single(events.OfType<BanLocked>());
+        Assert.Equal((DraftSide.Ours, "stitches"), (ban.Side, ban.Hero));
+        Assert.True(ban.Time <= TimeSpan.FromSeconds(146.5), $"reported at {ban.Time}");
+    }
+
+    [Fact]
+    public void An_empty_draft_screen_after_lock_ins_starts_a_new_draft() {
+        using var detector = new DraftDetector();
+        using var locked = Frame("locked");
+        using var waiting = Frame("waiting");
+        var t = 200.0;
+        var first = new List<DraftEvent>();
+        for (var i = 0; i < 12; i++, t += 0.25) {
+            first.AddRange(detector.Process(locked, TimeSpan.FromSeconds(t)));
+        }
+
+        Assert.Equal(9, first.OfType<PickLocked>().Count());
+
+        // The draft was dodged; the next match's draft screen comes up empty within seconds.
+        var restart = new List<DraftEvent>();
+        for (var i = 0; i < 12; i++, t += 0.25) {
+            restart.AddRange(detector.Process(waiting, TimeSpan.FromSeconds(t)));
+        }
+
+        Assert.Single(restart.OfType<DraftStarted>());
+
+        // The new draft's picks are reported again.
+        var second = new List<DraftEvent>();
+        for (var i = 0; i < 12; i++, t += 0.25) {
+            second.AddRange(detector.Process(locked, TimeSpan.FromSeconds(t)));
+        }
+
+        Assert.Equal(9, second.OfType<PickLocked>().Count());
+    }
+
+    [Fact]
     public void A_profile_is_reported_once_it_holds_still() {
         using var detector = new DraftDetector();
         using var profile = Frame("profile");
