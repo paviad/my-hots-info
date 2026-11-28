@@ -39,6 +39,8 @@ public sealed class ProfileReaderTests : IDisposable {
     [InlineData("bluehydra", "BlueHydra", 118543, "Silver 5")]
     // "#2165" is followed by a boost icon.
     [InlineData("kikkuru", "Kikkuru", 2165, "Silver 3")]
+    // A screenshot; "Silver 4" was read as just "Silver".
+    [InlineData("mcfudge", "McFudge", 1946, "Silver 4")]
     public void Name_and_tag_of_a_live_draft_profile(string fixture, string name, int tag, string rank) {
         var p = Read(fixture);
         Assert.Equal((name, tag, ProfileTab.Summary, rank), (p.Name, p.Tag, p.Tab, p.Rank));

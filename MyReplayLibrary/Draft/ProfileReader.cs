@@ -105,6 +105,8 @@ public sealed partial class ProfileReader : IDisposable {
         };
     }
 
+    private static readonly int[] TagThresholds = [140, 120, 160];
+
     /// <summary>Gaps between letters are narrower than this; the space before the '#' is wider.</summary>
     private const int WordGap = 8;
 
@@ -142,19 +144,26 @@ public sealed partial class ProfileReader : IDisposable {
 
         // Both glow; a cutoff just under their own brightness keeps the glow out of the letters.
         var nameText = Text(frame, new Rect(Header.X + nameStart - 3, Header.Y, nameEnd - nameStart + 6, Header.Height), threshold: 220);
-        string tagText;
+        // The tag is dimmer; read at a few cutoffs and go with the majority, since any one of
+        // them now and then adds or changes a digit ("#2506" as "#25006").
+        var tagRect = new Rect(Header.X + tagStart - 3, Header.Y, tagEnd - tagStart + 6, Header.Height);
+        var tags = new List<int>();
         _engine.SetVariable("tessedit_char_whitelist", "#0123456789");
         try {
-            tagText = Text(frame, new Rect(Header.X + tagStart - 3, Header.Y, tagEnd - tagStart + 6, Header.Height), threshold: 180);
+            foreach (var threshold in TagThresholds) {
+                if (TagRegex().Match(Text(frame, tagRect, threshold)) is { Success: true } m) {
+                    tags.Add(int.Parse(m.Groups[1].Value));
+                }
+            }
         }
         finally {
             _engine.SetVariable("tessedit_char_whitelist", "");
         }
 
-        var tag = TagRegex().Match(tagText);
+        int? tag = tags.Count == 0 ? null : tags.GroupBy(t => t).MaxBy(g => g.Count())!.Key;
         var name = nameText.Trim();
         var plain = name.Length >= 2 && name.All(char.IsAsciiLetterOrDigit);
-        return (plain ? name : null, tag.Success ? int.Parse(tag.Groups[1].Value) : null);
+        return (plain ? name : null, tag);
     }
 
     /// <summary>How many rows of the word's columns have lit pixels, top to bottom.</summary>
@@ -224,12 +233,26 @@ public sealed partial class ProfileReader : IDisposable {
 
         return new(name, tag, ProfileTab.Summary,
             PlayerLevel: Digits(frame, PlayerLevelText),
-            Rank: Rank(Text(frame, RankText)),
+            Rank: Rank(RankLine(frame)),
             GamesPlayed: Number(Text(frame, GamesPlayedText)),
             MostPlayed: mostPlayed);
     }
 
     private static readonly string[] Leagues = ["Bronze", "Silver", "Gold", "Platinum", "Diamond", "Master", "Grandmaster"];
+
+    /// <summary>
+    /// The rank line, read as only the leagues' letters and the tiers: otherwise a "4" can come
+    /// out as "&amp;".
+    /// </summary>
+    private string RankLine(Mat frame) {
+        _engine.SetVariable("tessedit_char_whitelist", string.Concat(Leagues.SelectMany(l => l).Distinct()) + "12345 ");
+        try {
+            return Text(frame, RankText);
+        }
+        finally {
+            _engine.SetVariable("tessedit_char_whitelist", "");
+        }
+    }
 
     /// <summary>
     /// The Storm League rank, e.g. "Silver 5", its league's name set right when misread
