@@ -89,6 +89,20 @@ public sealed class DraftDetectorTests : IDisposable {
     }
 
     [Fact]
+    public void A_skipped_ban_is_reported_as_none() {
+        // draft-skipped: the enemy let its first ban's time run out (Haunted Mines, 2026-11-28).
+        using var detector = new DraftDetector();
+        using var skipped = Frame("skipped");
+        var events = new List<DraftEvent>();
+        for (var i = 0; i < 4; i++) {
+            events.AddRange(detector.Process(skipped, TimeSpan.FromSeconds(60 + i * 0.25)));
+        }
+
+        var ban = Assert.Single(events.OfType<BanLocked>());
+        Assert.Equal((DraftSide.Theirs, 3, BanLocked.NoHero), (ban.Side, ban.Slot, ban.Hero));
+    }
+
+    [Fact]
     public void An_empty_draft_screen_after_lock_ins_starts_a_new_draft() {
         using var detector = new DraftDetector();
         using var locked = Frame("locked");

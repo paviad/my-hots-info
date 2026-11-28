@@ -53,6 +53,15 @@ public static class DraftLayout {
         return new(c.X - BanCropHalf, c.Y - BanCropHalf, 2 * BanCropHalf, 2 * BanCropHalf);
     }
 
+    /// <summary>
+    /// Where to look for the cracked hexagon a skipped ban leaves; a little wider than the
+    /// slot, as the hexagons aren't evenly spaced.
+    /// </summary>
+    public static Rect BanSkippedArea(int banSlot) {
+        var c = BanSlots[banSlot];
+        return new(c.X - 28, c.Y - 28, 56, 56);
+    }
+
     /// <summary>The vertical edges of a ban slot's hexagon, which pulse while its team is banning.</summary>
     public static (Rect Left, Rect Right) BanBorder(int banSlot) {
         var c = BanSlots[banSlot];

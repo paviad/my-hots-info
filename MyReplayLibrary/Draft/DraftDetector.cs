@@ -69,6 +69,7 @@ public sealed class DraftDetector : IDisposable {
     private readonly Mat _profileTabs = LoadTemplate("profile-tabs.png", gray: true);
     private readonly Mat _banLogo = LoadTemplate("ban-logo.png", gray: true);
     private readonly Mat _banned = LoadTemplate("banned.png", gray: true);
+    private readonly Mat _banSkipped = LoadTemplate("ban-skipped.png", gray: true);
 
     private TimeSpan? _lastDraft;
     private DraftState _draft = new();
@@ -150,6 +151,7 @@ public sealed class DraftDetector : IDisposable {
         _draftButtons.Dispose();
         _profileTabs.Dispose();
         _banLogo.Dispose();
+        _banSkipped.Dispose();
         _banned.Dispose();
         _lastProfileKey?.Dispose();
         _previousProfile?.Dispose();
@@ -301,6 +303,15 @@ public sealed class DraftDetector : IDisposable {
         for (var s = 0; s < 6; s++) {
             var slot = d.Bans[s];
             if (slot.Done) {
+                continue;
+            }
+
+            // A team that lets its ban time run out gets a cracked, empty hexagon.
+            slot.SkippedSeen = Matches(gray, DraftLayout.BanSkippedArea(s), _banSkipped, 0.75) ? slot.SkippedSeen + 1 : 0;
+            if (slot.SkippedSeen >= 2) {
+                slot.Done = true;
+                slot.Unresolved = false;
+                events.Add(new BanLocked(time, DraftLayout.IsOurBan(s) ? DraftSide.Ours : DraftSide.Theirs, s, BanLocked.NoHero, 1));
                 continue;
             }
 
@@ -474,6 +485,7 @@ public sealed class DraftDetector : IDisposable {
         public bool Active { get; set; }
         public bool Done { get; set; }
         public bool Unresolved { get; set; }
+        public int SkippedSeen { get; set; }
 
         public TimeSpan FirstBorderTime(TimeSpan fallback) => Border.Count > 0 ? Border.Peek().Time : fallback;
 
