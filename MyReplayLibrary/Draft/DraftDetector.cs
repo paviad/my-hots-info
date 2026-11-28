@@ -1,0 +1,367 @@
+using System.Reflection;
+using OpenCvSharp;
+
+namespace MyReplayLibrary.Draft;
+
+/// <summary>
+/// Watches game frames (a few per second) for draft bans, draft picks and profile pages.
+/// Feed it frames in time order with <see cref="Process"/>; it returns what each frame settled.
+/// <para>
+/// Picks: a locked pick's name plate turns solid lavender (ours) or pink (theirs); a hovered
+/// pick's plate stays dark. The hero is read from the plate's text, which skins don't change.
+/// </para>
+/// <para>
+/// Bans: the slot shows whatever hero the banning team hovers, inside a border that pulses until
+/// the turn ends; then the slot dims. A ban is final once the pulsing stops, and the hero is
+/// matched from the last full-brightness views of the slot against the app's portraits.
+/// </para>
+/// <para>
+/// Profiles: the profile page's tab strip is in a fixed place. Once the page holds still it is
+/// reported, again whenever another player's profile or another tab is shown.
+/// </para>
+/// </summary>
+public sealed class DraftDetector : IDisposable {
+    /// <summary>Samples in a row a plate must look locked before it counts.</summary>
+    private const int StableSamples = 2;
+
+    /// <summary>Waited after a pick locks before reading it, so its lock-in flash has faded.</summary>
+    private static readonly TimeSpan PickReadDelay = TimeSpan.FromSeconds(1.5);
+
+    private static readonly TimeSpan PickRetry = TimeSpan.FromSeconds(0.5);
+    private const int PickTries = 10;
+    private const double PickMinScore = 0.8;
+
+    /// <summary>An active ban slot's border brightens at least once in this long.</summary>
+    private static readonly TimeSpan BanWindow = TimeSpan.FromSeconds(3);
+
+    private const double BanMinScore = 0.55;
+
+    /// <summary>How long the draft stays "on" after its screen was last recognised.</summary>
+    private static readonly TimeSpan DraftGrace = TimeSpan.FromSeconds(20);
+
+    /// <summary>A draft not seen for this long is over; the next one starts fresh.</summary>
+    private static readonly TimeSpan DraftOver = TimeSpan.FromSeconds(90);
+
+    private readonly HeroPortraits _portraits;
+    private readonly PlateReader _plates;
+    private readonly Mat _draftButtons = LoadTemplate("draft-buttons.png", gray: true);
+    private readonly Mat _profileTabs = LoadTemplate("profile-tabs.png", gray: true);
+    private readonly Mat _banLogo = LoadTemplate("ban-logo.png", gray: true);
+
+    private TimeSpan? _lastDraft;
+    private DraftState _draft = new();
+    private Mat? _lastProfileKey;
+    private int _profileStable;
+    private Mat? _previousProfile;
+
+    public DraftDetector() {
+        _portraits = new();
+        _plates = new(_portraits.Keys);
+    }
+
+    /// <summary>Heroes' portrait keys, which <see cref="BanLocked.Hero"/> and <see cref="PickLocked.Hero"/> come from.</summary>
+    public IReadOnlyList<string> Heroes => _portraits.Keys;
+
+    /// <summary>
+    /// Looks at one frame. Frames that aren't 1920x1080 are scaled to it (the game's UI scales
+    /// with the window).
+    /// </summary>
+    public List<DraftEvent> Process(Mat frame, TimeSpan time) {
+        using var scaled = frame.Width == DraftLayout.Width && frame.Height == DraftLayout.Height
+            ? null
+            : frame.Resize(new Size(DraftLayout.Width, DraftLayout.Height), 0, 0, InterpolationFlags.Area);
+        var f = scaled ?? frame;
+        using var gray = f.CvtColor(ColorConversionCodes.BGR2GRAY);
+
+        var events = new List<DraftEvent>();
+        CheckProfile(f, gray, time, events);
+
+        if (Matches(gray, DraftLayout.DraftButtons, _draftButtons, 0.7)) {
+            if (_lastDraft is not { } last || time - last > DraftOver) {
+                if (_lastDraft is { } previous && !_draft.Finished) {
+                    Finish(events, previous);
+                }
+
+                _draft.Dispose();
+                _draft = new();
+                events.Add(new DraftStarted(time));
+            }
+
+            _lastDraft = time;
+        }
+
+        if (_lastDraft is not { } lastDraft) {
+            return events;
+        }
+
+        if (time - lastDraft > DraftGrace) {
+            if (time - lastDraft > DraftOver && !_draft.Finished) {
+                Finish(events, time);
+            }
+
+            return events;
+        }
+
+        using var hsv = f.CvtColor(ColorConversionCodes.BGR2HSV);
+        CheckPicks(f, hsv, time, events);
+        CheckBans(f, gray, hsv, time, events);
+        return events;
+    }
+
+    /// <summary>Call when no more frames are coming, to settle what's still open.</summary>
+    public List<DraftEvent> Flush(TimeSpan time) {
+        var events = new List<DraftEvent>();
+        if (!_draft.Finished) {
+            Finish(events, time);
+        }
+
+        return events;
+    }
+
+    public void Dispose() {
+        _plates.Dispose();
+        _portraits.Dispose();
+        _draftButtons.Dispose();
+        _profileTabs.Dispose();
+        _banLogo.Dispose();
+        _lastProfileKey?.Dispose();
+        _previousProfile?.Dispose();
+        _draft.Dispose();
+    }
+
+    private void CheckPicks(Mat frame, Mat hsv, TimeSpan time, List<DraftEvent> events) {
+        var d = _draft;
+        for (var s = 0; s < 10; s++) {
+            if (d.Picked[s]) {
+                continue;
+            }
+
+            d.PickRun[s] = PlateLocked(hsv, s) ? d.PickRun[s] + 1 : 0;
+            if (d.PickRun[s] >= StableSamples) {
+                d.Picked[s] = true;
+                d.PendingPicks.Add(new(s, time, time + PickReadDelay));
+            }
+        }
+
+        foreach (var p in d.PendingPicks.Where(p => p.Due <= time).ToList()) {
+            var (hero, score, text) = _plates.Read(frame, p.Slot);
+            if (score >= PickMinScore || p.Tries >= PickTries) {
+                d.PendingPicks.Remove(p);
+                var side = DraftLayout.IsOurs(p.Slot) ? DraftSide.Ours : DraftSide.Theirs;
+                events.Add(new PickLocked(p.LockedAt, side, p.Slot, hero, score, text));
+            }
+            else {
+                p.Due = time + PickRetry;
+                p.Tries++;
+            }
+        }
+    }
+
+    private void CheckBans(Mat frame, Mat gray, Mat hsv, TimeSpan time, List<DraftEvent> events) {
+        var d = _draft;
+        for (var s = 0; s < 6; s++) {
+            var slot = d.Bans[s];
+            if (slot.Done) {
+                continue;
+            }
+
+            slot.Border.Enqueue((time, BorderBrightness(hsv, s)));
+            while (slot.Border.Count > 0 && time - slot.Border.Peek().Time > BanWindow) {
+                slot.Border.Dequeue();
+            }
+
+            var peak = slot.Border.Max(b => b.Brightness);
+            var cropRect = DraftLayout.BanCrop(s);
+            using var grayCrop = new Mat(gray, cropRect);
+
+            if (peak > 100 && !IsEmpty(grayCrop)) {
+                slot.Active = true;
+                if (!Matches(grayCrop, _banLogo, 0.4)) {
+                    var crop = new Mat(frame, cropRect).Clone();
+                    using var cropHsv = new Mat(hsv, cropRect);
+                    slot.AddView(Cv2.Mean(cropHsv).Val2, crop);
+                }
+            }
+            else if (slot.Active && time - slot.FirstBorderTime(time) >= BanWindow - TimeSpan.FromSeconds(0.5) && peak < 85) {
+                var (hero, score) = IdentifyBan(slot);
+                if (score < BanMinScore) {
+                    // Probably the turn hasn't really started (a dim placeholder); wait for more.
+                    slot.Reset();
+                    slot.Unresolved = true;
+                    continue;
+                }
+
+                slot.Done = true;
+                slot.Unresolved = false;
+                events.Add(new BanLocked(time - BanWindow, DraftLayout.IsOurBan(s) ? DraftSide.Ours : DraftSide.Theirs, s, hero, score));
+            }
+        }
+    }
+
+    private (string Hero, double Score) IdentifyBan(BanSlot slot) {
+        if (slot.Views.Count == 0) {
+            return ("", 0);
+        }
+
+        // Once the turn ends the slot dims; the last full-brightness views show the hero best.
+        var brightest = slot.Views.Max(v => v.Brightness);
+        return slot.Views.Where(v => v.Brightness >= 0.8 * brightest).TakeLast(3)
+            .Select(v => _portraits.Identify(v.Crop))
+            .MaxBy(r => r.Score);
+    }
+
+    /// <summary>Reports slots whose team never showed a hero in time: they didn't ban.</summary>
+    private void Finish(List<DraftEvent> events, TimeSpan time) {
+        for (var s = 0; s < 6; s++) {
+            var slot = _draft.Bans[s];
+            if (slot is { Unresolved: true, Done: false }) {
+                slot.Done = true;
+                events.Add(new BanLocked(time, DraftLayout.IsOurBan(s) ? DraftSide.Ours : DraftSide.Theirs, s, BanLocked.NoHero, 0));
+            }
+        }
+
+        _draft.Finished = true;
+    }
+
+    private void CheckProfile(Mat frame, Mat gray, TimeSpan time, List<DraftEvent> events) {
+        if (!Matches(gray, DraftLayout.ProfileTabs, _profileTabs, 0.7)) {
+            _profileStable = 0;
+            _previousProfile?.Dispose();
+            _previousProfile = null;
+            return;
+        }
+
+        // Wait until the page stops animating: two samples in a row nearly the same.
+        using var tabs = new Mat(gray, DraftLayout.ProfileTabs);
+        using var tallTabs = tabs.Resize(new Size(DraftLayout.ProfileTabs.Width, DraftLayout.ProfileName.Height));
+        using var name = new Mat(gray, DraftLayout.ProfileName);
+        var key = new Mat();
+        Cv2.HConcat([tallTabs, name], key);
+
+        _profileStable = _previousProfile is not null && MeanDifference(_previousProfile, key) < 4 ? _profileStable + 1 : 0;
+        _previousProfile?.Dispose();
+        _previousProfile = key;
+
+        // Report each player's page and each tab once.
+        if (_profileStable >= 1 && (_lastProfileKey is null || MeanDifference(_lastProfileKey, key) > 8)) {
+            _lastProfileKey?.Dispose();
+            _lastProfileKey = key.Clone();
+            events.Add(new ProfileShown(time, frame.Clone()));
+        }
+    }
+
+    private static bool PlateLocked(Mat hsv, int slot) {
+        using var patch = new Mat(hsv, DraftLayout.PlatePatch(slot));
+        var (s, v) = (Median(patch, 1), Median(patch, 2));
+        return v > 150 && s < 150;
+    }
+
+    private static double BorderBrightness(Mat hsv, int slot) {
+        var (left, right) = DraftLayout.BanBorder(slot);
+        using var l = new Mat(hsv, left);
+        using var r = new Mat(hsv, right);
+        using var both = new Mat();
+        Cv2.VConcat([l, r], both);
+        return Median(both, 2);
+    }
+
+    private static bool IsEmpty(Mat grayCrop) {
+        Cv2.MeanStdDev(grayCrop, out var mean, out var stddev);
+        return mean.Val0 < 30 || stddev.Val0 < 12;
+    }
+
+    private static bool Matches(Mat gray, Rect where, Mat template, double threshold) {
+        const int pad = 4;
+        var area = new Rect(where.X - pad, where.Y - pad, where.Width + 2 * pad, where.Height + 2 * pad)
+            .Intersect(new Rect(0, 0, gray.Width, gray.Height));
+        using var roi = new Mat(gray, area);
+        return Matches(roi, template, threshold);
+    }
+
+    private static bool Matches(Mat roi, Mat template, double threshold) {
+        if (roi.Width < template.Width || roi.Height < template.Height) {
+            return false;
+        }
+
+        using var result = new Mat();
+        Cv2.MatchTemplate(roi, template, result, TemplateMatchModes.CCoeffNormed);
+        result.MinMaxLoc(out _, out double max);
+        return max > threshold;
+    }
+
+    private static double Median(Mat m, int channel) {
+        using var c = m.ExtractChannel(channel);
+        c.GetArray(out byte[] values);
+        Array.Sort(values);
+        return values[values.Length / 2];
+    }
+
+    private static double MeanDifference(Mat a, Mat b) {
+        using var diff = new Mat();
+        Cv2.Absdiff(a, b, diff);
+        return Cv2.Mean(diff).Val0;
+    }
+
+    private static Mat LoadTemplate(string name, bool gray) {
+        var assembly = Assembly.GetExecutingAssembly();
+        using var stream = assembly.GetManifestResourceStream($"DraftTemplates.{name}")
+                           ?? throw new InvalidOperationException($"Draft template {name} isn't embedded");
+        using var memory = new MemoryStream();
+        stream.CopyTo(memory);
+        return Cv2.ImDecode(memory.ToArray(), gray ? ImreadModes.Grayscale : ImreadModes.Color);
+    }
+
+    private sealed class PendingPick(int slot, TimeSpan lockedAt, TimeSpan due) {
+        public int Slot { get; } = slot;
+        public TimeSpan LockedAt { get; } = lockedAt;
+        public TimeSpan Due { get; set; } = due;
+        public int Tries { get; set; }
+    }
+
+    private sealed class BanSlot : IDisposable {
+        private const int MaxViews = 16;
+
+        public Queue<(TimeSpan Time, double Brightness)> Border { get; } = new();
+        public List<(double Brightness, Mat Crop)> Views { get; } = [];
+        public bool Active { get; set; }
+        public bool Done { get; set; }
+        public bool Unresolved { get; set; }
+
+        public TimeSpan FirstBorderTime(TimeSpan fallback) => Border.Count > 0 ? Border.Peek().Time : fallback;
+
+        public void AddView(double brightness, Mat crop) {
+            Views.Add((brightness, crop));
+            if (Views.Count > MaxViews) {
+                Views[0].Crop.Dispose();
+                Views.RemoveAt(0);
+            }
+        }
+
+        public void Reset() {
+            Active = false;
+            Dispose();
+        }
+
+        public void Dispose() {
+            foreach (var v in Views) {
+                v.Crop.Dispose();
+            }
+
+            Views.Clear();
+        }
+    }
+
+    private sealed class DraftState : IDisposable {
+        public bool[] Picked { get; } = new bool[10];
+        public int[] PickRun { get; } = new int[10];
+        public List<PendingPick> PendingPicks { get; } = [];
+        public BanSlot[] Bans { get; } = [.. Enumerable.Range(0, 6).Select(_ => new BanSlot())];
+        public bool Finished { get; set; }
+
+        public void Dispose() {
+            foreach (var b in Bans) {
+                b.Dispose();
+            }
+        }
+    }
+}

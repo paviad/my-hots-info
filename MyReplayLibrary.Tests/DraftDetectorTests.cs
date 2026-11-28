@@ -1,0 +1,104 @@
+using MyReplayLibrary.Draft;
+using OpenCvSharp;
+
+namespace MyReplayLibrary.Tests;
+
+/// <summary>
+/// Frames from a recorded Storm League draft on Cursed Hollow (2026-11-27). draft-locked: every
+/// ban in and all picks locked except the enemy's last (slot 6, still picking). draft-ban: the
+/// first ban phase, with our slots 2-4 hovering heroes but not locked. draft-early: the draft
+/// before anything was banned. draft-profile: CartoonZombi's profile open over the draft.
+/// </summary>
+public sealed class DraftDetectorTests : IDisposable {
+    private static readonly string Fixtures = Path.Combine(AppContext.BaseDirectory, "Fixtures");
+    private readonly HeroPortraits _portraits = new();
+
+    public void Dispose() => _portraits.Dispose();
+
+    private static Mat Frame(string name) => Cv2.ImRead(Path.Combine(Fixtures, $"draft-{name}.jpg"));
+
+    [Fact]
+    public void Plates_name_every_locked_pick() {
+        using var frame = Frame("locked");
+        using var reader = new PlateReader(_portraits.Keys);
+        string[] expected = ["leoric", "blaze", "chromie", "falstad", "anduin", "guldan", "", "malfurion", "deathwing", "sylvanas"];
+        for (var s = 0; s < 10; s++) {
+            if (expected[s] == "") {
+                continue;
+            }
+
+            var (hero, score, text) = reader.Read(frame, s);
+            Assert.True(hero == expected[s] && score >= 0.8, $"slot {s}: read '{text}' as {hero} ({score:F2})");
+        }
+    }
+
+    [Fact]
+    public void Ban_portraits_identify_every_ban() {
+        using var frame = Frame("locked");
+        string[] expected = ["nazeebo", "xalatath", "stitches", "brightwing", "qhira", "thrall"];
+        for (var s = 0; s < 6; s++) {
+            using var crop = new Mat(frame, DraftLayout.BanCrop(s));
+            var (hero, score) = _portraits.Identify(crop);
+            Assert.True(hero == expected[s], $"ban slot {s}: {hero} ({score:F2})");
+        }
+    }
+
+    [Fact]
+    public void Hovered_picks_are_not_reported() {
+        using var detector = new DraftDetector();
+        using var early = Frame("early");
+        using var ban = Frame("ban");
+        var events = new List<DraftEvent>();
+        events.AddRange(detector.Process(early, TimeSpan.FromSeconds(20)));
+        for (var i = 0; i < 12; i++) {
+            events.AddRange(detector.Process(ban, TimeSpan.FromSeconds(48 + i * 0.25)));
+        }
+
+        Assert.DoesNotContain(events, e => e is PickLocked);
+    }
+
+    [Fact]
+    public void Locked_picks_are_reported_once_with_their_hero() {
+        using var detector = new DraftDetector();
+        using var frame = Frame("locked");
+        var events = new List<DraftEvent>();
+        for (var i = 0; i < 20; i++) {
+            events.AddRange(detector.Process(frame, TimeSpan.FromSeconds(200 + i * 0.25)));
+        }
+
+        var picks = events.OfType<PickLocked>().OrderBy(p => p.Slot).Select(p => (p.Slot, p.Side, p.Hero)).ToList();
+        Assert.Equal([
+            (0, DraftSide.Ours, "leoric"), (1, DraftSide.Ours, "blaze"), (2, DraftSide.Ours, "chromie"),
+            (3, DraftSide.Ours, "falstad"), (4, DraftSide.Ours, "anduin"), (5, DraftSide.Theirs, "guldan"),
+            (7, DraftSide.Theirs, "malfurion"), (8, DraftSide.Theirs, "deathwing"), (9, DraftSide.Theirs, "sylvanas"),
+        ], picks);
+    }
+
+    [Fact]
+    public void A_profile_is_reported_once_it_holds_still() {
+        using var detector = new DraftDetector();
+        using var profile = Frame("profile");
+        using var early = Frame("early");
+
+        Assert.Empty(detector.Process(profile, TimeSpan.FromSeconds(30)).OfType<ProfileShown>());
+        var shown = detector.Process(profile, TimeSpan.FromSeconds(30.25)).OfType<ProfileShown>().ToList();
+        Assert.Single(shown);
+        Assert.Equal(new Size(1920, 1080), shown[0].Frame.Size());
+        shown[0].Frame.Dispose();
+
+        // Still the same page: not reported again.
+        Assert.Empty(detector.Process(profile, TimeSpan.FromSeconds(30.5)).OfType<ProfileShown>());
+        Assert.Empty(detector.Process(early, TimeSpan.FromSeconds(31)).OfType<ProfileShown>());
+    }
+
+    [Theory]
+    [InlineData("LEORIC", "leoric")]
+    [InlineData("BA AZE", "blaze")]
+    [InlineData("GUL DAN", "guldan")]
+    [InlineData("A DEATHWING J", "deathwing")]
+    [InlineData("THE BUTCHER", "thebutcher")]
+    [InlineData("LT. MORALES", "ltmorales")]
+    public void Plate_text_matches_the_right_hero(string text, string hero) {
+        Assert.Equal(hero, HeroNameMatcher.Best(text, _portraits.Keys).Hero);
+    }
+}

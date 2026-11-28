@@ -35,4 +35,12 @@
     <Folder Include="Data\Migrations\" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- The app's hero portraits, to name the hero in a draft ban slot. -->
+    <EmbeddedResource Include="..\MyHotsInfo\Resources\Images\Portraits\portrait_*.png"
+                      Exclude="..\MyHotsInfo\Resources\Images\Portraits\*_circle.png"
+                      LogicalName="Portraits.%(Filename)%(Extension)" Visible="false" />
+    <EmbeddedResource Include="Draft\Templates\*.png" LogicalName="DraftTemplates.%(Filename)%(Extension)" />
+  </ItemGroup>
+
 </Project>
