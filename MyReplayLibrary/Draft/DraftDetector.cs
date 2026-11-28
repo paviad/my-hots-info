@@ -130,7 +130,7 @@ public sealed class DraftDetector : IDisposable {
 
         CheckPicks(f, hsv, time, events);
         UpdateActingTeam(hsv);
-        CheckBanner(f, time, events);
+        CheckBanner(f, gray, time, events);
         CheckBans(f, gray, hsv, time, events);
         return events;
     }
@@ -228,7 +228,7 @@ public sealed class DraftDetector : IDisposable {
     }
 
     /// <summary>Reports a ban as soon as its "BANNED" banner shows.</summary>
-    private void CheckBanner(Mat frame, TimeSpan time, List<DraftEvent> events) {
+    private void CheckBanner(Mat frame, Mat gray, TimeSpan time, List<DraftEvent> events) {
         var d = _draft;
         var (score, at) = BanBanner.Find(frame, _banned);
         var showing = score > (d.BannerOn ? BanBanner.OffScore : BanBanner.OnScore);
@@ -241,7 +241,7 @@ public sealed class DraftDetector : IDisposable {
             d.BannerPending = false;
         }
 
-        if (!d.BannerPending || BanningSlot(time) is not { } s) {
+        if (!d.BannerPending || BanningSlots(time) is not [_, ..] slots) {
             return;
         }
 
@@ -250,6 +250,20 @@ public sealed class DraftDetector : IDisposable {
         using (var name = BanBanner.NameCrop(frame, at, _banned.Size())) {
             if (name is not null) {
                 (hero, heroScore, _) = _plates.ReadText(name);
+            }
+        }
+
+        // Both teams' slots can light up together under one banner (a hidden enemy ban revealed
+        // with ours, the other slot's border not yet lit): the banner names the hero whose
+        // portrait is in its slot. The other slot is read from its portrait once it settles.
+        var s = slots[0];
+        if (heroScore >= BannerMinScore) {
+            var filled = Enumerable.Range(0, 6).Where(c => !d.Bans[c].Done && !IsEmpty(gray, c)).Union(slots).ToList();
+            if (filled.Count > 1) {
+                s = filled.MaxBy(c => {
+                    using var crop = new Mat(frame, DraftLayout.BanCrop(c));
+                    return _portraits.Score(crop, hero);
+                });
             }
         }
 
@@ -268,31 +282,29 @@ public sealed class DraftDetector : IDisposable {
     }
 
     /// <summary>
-    /// The ban slot a banner belongs to: the one whose border is pulsing (preferring the acting
-    /// team's, if both teams' are), else the acting team's next free slot. Null when unknown yet.
+    /// The ban slots a banner may belong to, likeliest first: those whose border is pulsing (the
+    /// acting team's first, then the brightest), else the acting team's next free slot. Empty
+    /// when unknown yet.
     /// </summary>
-    private int? BanningSlot(TimeSpan time) {
+    private List<int> BanningSlots(TimeSpan time) {
         var d = _draft;
         var pulsing = Enumerable.Range(0, 6)
             .Where(s => d.Bans[s] is { Done: false, Active: true } && RecentPeak(d.Bans[s], time) > 100)
             .ToList();
-        if (pulsing.Count > 1 && d.Acting is { } acting) {
-            var actingOnes = pulsing.Where(s => DraftLayout.IsOurBan(s) == (acting == DraftSide.Ours)).ToList();
-            if (actingOnes.Count > 0) {
-                pulsing = actingOnes;
-            }
-        }
-
         if (pulsing.Count > 0) {
-            return pulsing.MaxBy(s => RecentPeak(d.Bans[s], time));
+            return [
+                .. pulsing
+                    .OrderByDescending(s => d.Acting is { } acting && DraftLayout.IsOurBan(s) == (acting == DraftSide.Ours))
+                    .ThenByDescending(s => RecentPeak(d.Bans[s], time)),
+            ];
         }
 
         if (d.Acting is not { } side) {
-            return null;
+            return [];
         }
 
         var first = side == DraftSide.Ours ? 0 : 3;
-        return Enumerable.Range(first, 3).Where(s => !d.Bans[s].Done).Cast<int?>().FirstOrDefault();
+        return [.. Enumerable.Range(first, 3).Where(s => !d.Bans[s].Done).Take(1)];
     }
 
     private static double RecentPeak(BanSlot slot, TimeSpan time) =>
@@ -422,6 +434,11 @@ public sealed class DraftDetector : IDisposable {
         using var both = new Mat();
         Cv2.VConcat([l, r], both);
         return Median(both, 2);
+    }
+
+    private static bool IsEmpty(Mat gray, int banSlot) {
+        using var crop = new Mat(gray, DraftLayout.BanCrop(banSlot));
+        return IsEmpty(crop);
     }
 
     private static bool IsEmpty(Mat grayCrop) {

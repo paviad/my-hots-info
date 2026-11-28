@@ -103,6 +103,28 @@ public sealed class DraftDetectorTests : IDisposable {
     }
 
     [Fact]
+    public void A_banner_goes_to_the_slot_showing_its_hero() {
+        // Infernal Shrines, 2026-11-28. draft-hidden: the enemy's ban slot 4 pulses with the
+        // logo that hides their choice. draft-revealed: it shows Johanna and our slot 1 Li-Ming,
+        // both at once, under a single "LI-MING BANNED" banner.
+        using var detector = new DraftDetector();
+        using var hidden = Frame("hidden");
+        using var revealed = Frame("revealed");
+        var events = new List<DraftEvent>();
+        var t = 90.0;
+        for (var i = 0; i < 8; i++, t += 0.25) {
+            events.AddRange(detector.Process(hidden, TimeSpan.FromSeconds(t)));
+        }
+
+        for (var i = 0; i < 4; i++, t += 0.25) {
+            events.AddRange(detector.Process(revealed, TimeSpan.FromSeconds(t)));
+        }
+
+        var ban = Assert.Single(events.OfType<BanLocked>());
+        Assert.Equal((DraftSide.Ours, 1, "liming"), (ban.Side, ban.Slot, ban.Hero));
+    }
+
+    [Fact]
     public void An_empty_draft_screen_after_lock_ins_starts_a_new_draft() {
         using var detector = new DraftDetector();
         using var locked = Frame("locked");

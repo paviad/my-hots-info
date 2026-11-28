@@ -60,6 +60,27 @@ public sealed class HeroPortraits : IDisposable {
         return best;
     }
 
+    /// <summary>How well a ban-slot crop matches one hero's portrait.</summary>
+    public double Score(Mat crop, string hero) {
+        if (!_scaled.TryGetValue(hero, out var sizes)) {
+            return double.MinValue;
+        }
+
+        var best = double.MinValue;
+        using var result = new Mat();
+        foreach (var portrait in sizes) {
+            if (portrait.Width < crop.Width || portrait.Height < crop.Height) {
+                continue;
+            }
+
+            Cv2.MatchTemplate(portrait, crop, result, TemplateMatchModes.CCoeffNormed);
+            result.MinMaxLoc(out _, out double score);
+            best = Math.Max(best, score);
+        }
+
+        return best;
+    }
+
     public void Dispose() {
         foreach (var mats in _scaled.Values) {
             foreach (var m in mats) {
