@@ -3,9 +3,9 @@ using Windows.Graphics;
 
 namespace MyHotsInfo.WinUI;
 
-/// <summary>Where the main window opens: 20% taller than the WinUI default, centered on the
-/// monitor just left of the primary one when there is one, otherwise on its own monitor; and
-/// raising it when a game starts or ends.</summary>
+/// <summary>Where the main window opens: maximized on the monitor just left of the primary one
+/// when there is one, otherwise on its own monitor (restoring it leaves it 20% taller than the
+/// WinUI default, centered there); and raising it when a game starts or ends.</summary>
 public static class WindowPlacement {
     public static void Place(Microsoft.UI.Xaml.Window window) {
         var appWindow = window.AppWindow;
@@ -16,6 +16,9 @@ public static class WindowPlacement {
         var height = Math.Min((int)(appWindow.Size.Height * 1.2), work.Height);
         appWindow.MoveAndResize(new RectInt32(
             work.X + (work.Width - width) / 2, work.Y + (work.Height - height) / 2, width, height));
+
+        // The prematch cards don't fit the restored size.
+        (appWindow.Presenter as OverlappedPresenter)?.Maximize();
     }
 
     /// <summary>
