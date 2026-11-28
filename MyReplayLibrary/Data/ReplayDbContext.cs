@@ -16,6 +16,7 @@ public class ReplayDbContext(DbContextOptions<ReplayDbContext> opts) : DbContext
     public DbSet<BuildNumber> BuildNumbers { get; init; } = null!;
     public DbSet<Takedown> Takedowns { get; init; } = null!;
     public DbSet<Chat> Chats { get; init; } = null!;
+    public DbSet<PlayerProfile> PlayerProfiles { get; init; } = null!;
 
     protected override void OnModelCreating(ModelBuilder modelBuilder) {
         modelBuilder.UseCollation("NOCASE");
@@ -28,6 +29,11 @@ public class ReplayDbContext(DbContextOptions<ReplayDbContext> opts) : DbContext
         modelBuilder.Entity<PlayerEntry>(e => {
             e.HasKey(r => r.Id);
             e.Property(r => r.Id).ValueGeneratedOnAdd();
+        });
+
+        modelBuilder.Entity<PlayerProfile>(e => {
+            e.HasKey(p => p.PlayerId);
+            e.HasOne(p => p.Player).WithOne().HasForeignKey<PlayerProfile>(p => p.PlayerId).OnDelete(DeleteBehavior.Cascade);
         });
 
         modelBuilder.Entity<ReplayCharacter>(e => {

@@ -17,7 +17,7 @@ namespace MyReplayLibrary.Data.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .UseCollation("NOCASE")
-                .HasAnnotation("ProductVersion", "8.0.3");
+                .HasAnnotation("ProductVersion", "10.0.12");
 
             modelBuilder.Entity("MyReplayLibrary.Data.Models.BuildNumber", b =>
                 {
@@ -129,6 +129,44 @@ namespace MyReplayLibrary.Data.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("Players");
+                });
+
+            modelBuilder.Entity("MyReplayLibrary.Data.Models.PlayerProfile", b =>
+                {
+                    b.Property<int>("PlayerId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("GamesPlayed")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTimeOffset?>("MatchesAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("MatchesJson")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("MostPlayedJson")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int?>("PlayerLevel")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Rank")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("RosterAt")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("RosterJson")
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTimeOffset?>("SummaryAt")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("PlayerId");
+
+                    b.ToTable("PlayerProfiles");
                 });
 
             modelBuilder.Entity("MyReplayLibrary.Data.Models.ReplayCharacter", b =>
@@ -412,6 +450,17 @@ namespace MyReplayLibrary.Data.Migrations
                     b.Navigation("Replay");
 
                     b.Navigation("ReplayCharacter");
+                });
+
+            modelBuilder.Entity("MyReplayLibrary.Data.Models.PlayerProfile", b =>
+                {
+                    b.HasOne("MyReplayLibrary.Data.Models.PlayerEntry", "Player")
+                        .WithOne()
+                        .HasForeignKey("MyReplayLibrary.Data.Models.PlayerProfile", "PlayerId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Player");
                 });
 
             modelBuilder.Entity("MyReplayLibrary.Data.Models.ReplayCharacter", b =>
