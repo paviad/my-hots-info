@@ -173,6 +173,36 @@ public sealed class DraftDetectorTests : IDisposable {
         Assert.Empty(detector.Process(early, TimeSpan.FromSeconds(31)).OfType<ProfileShown>());
     }
 
+    /// <summary>
+    /// From a Tomb of the Spider Queen draft (2026-11-29): draft-menu is the right-click menu of
+    /// slot 3 (Brightwing, shown as "Player"), draft-profile-player the profile it opened.
+    /// </summary>
+    [Fact]
+    public void A_profile_opened_from_a_slots_menu_is_reported_with_that_slot() {
+        using var detector = new DraftDetector();
+        using var menu = Frame("menu");
+        using var profile = Frame("profile-player");
+        using var early = Frame("early");
+
+        detector.Process(menu, TimeSpan.FromSeconds(10));
+        var shown = Enumerable.Range(0, 3)
+            .SelectMany(i => detector.Process(profile, TimeSpan.FromSeconds(11 + i * 0.25)))
+            .OfType<ProfileShown>().ToList();
+        Assert.Single(shown);
+        Assert.Equal(3, shown[0].Slot);
+        shown[0].Frame.Dispose();
+
+        // Closed, then opened again some other way: no slot.
+        detector.Process(early, TimeSpan.FromSeconds(12));
+        using var other = Frame("profile");
+        shown = Enumerable.Range(0, 3)
+            .SelectMany(i => detector.Process(other, TimeSpan.FromSeconds(20 + i * 0.25)))
+            .OfType<ProfileShown>().ToList();
+        Assert.Single(shown);
+        Assert.Null(shown[0].Slot);
+        shown[0].Frame.Dispose();
+    }
+
     [Theory]
     [InlineData("LEORIC", "leoric")]
     [InlineData("BA AZE", "blaze")]

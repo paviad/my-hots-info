@@ -24,7 +24,9 @@ namespace MyReplayLibrary.Draft;
 /// </para>
 /// <para>
 /// Profiles: the profile page's tab strip is in a fixed place. Once the page holds still it is
-/// reported, again whenever another player's profile or another tab is shown.
+/// reported, again whenever another player's profile or another tab is shown. A profile opened
+/// from a slot's right-click menu is reported with that slot: the menu opens where the click was,
+/// beside the slot's portrait.
 /// </para>
 /// </summary>
 public sealed class DraftDetector : IDisposable {
@@ -57,6 +59,14 @@ public sealed class DraftDetector : IDisposable {
     /// <summary>How long an empty draft screen must last, after a draft with lock-ins, to count as a new draft.</summary>
     private static readonly TimeSpan EmptyForNewDraft = TimeSpan.FromSeconds(2);
 
+    /// <summary>A profile showing up this soon after a slot's right-click menu was opened from that menu.</summary>
+    private static readonly TimeSpan MenuToProfile = TimeSpan.FromSeconds(5);
+
+    /// <summary>A profile page gone this long has been closed; one showing after that is another.</summary>
+    private static readonly TimeSpan ProfileGone = TimeSpan.FromSeconds(2);
+
+    private const double PlayerMenuMinScore = 0.8;
+
     /// <summary>How long the draft stays "on" after its screen was last recognised.</summary>
     private static readonly TimeSpan DraftGrace = TimeSpan.FromSeconds(20);
 
@@ -70,12 +80,21 @@ public sealed class DraftDetector : IDisposable {
     private readonly Mat _banLogo = LoadTemplate("ban-logo.png", gray: true);
     private readonly Mat _banned = LoadTemplate("banned.png", gray: true);
     private readonly Mat _banSkipped = LoadTemplate("ban-skipped.png", gray: true);
+    private readonly Mat _playerMenu = LoadTemplate("player-menu.png", gray: true);
 
     private TimeSpan? _lastDraft;
     private DraftState _draft = new();
     private Mat? _lastProfileKey;
     private int _profileStable;
     private Mat? _previousProfile;
+
+    /// <summary>The slot whose right-click menu was last seen, and when; cleared once a profile opens.</summary>
+    private (int Slot, TimeSpan Time)? _menu;
+
+    /// <summary>The slot the open profile belongs to, when it was opened from a slot's menu.</summary>
+    private int? _profileSlot;
+
+    private TimeSpan? _profileSeen;
 
     public DraftDetector() {
         _portraits = new();
@@ -97,6 +116,7 @@ public sealed class DraftDetector : IDisposable {
         using var gray = f.CvtColor(ColorConversionCodes.BGR2GRAY);
 
         var events = new List<DraftEvent>();
+        CheckPlayerMenu(gray, time);
         CheckProfile(f, gray, time, events);
 
         using var hsv = f.CvtColor(ColorConversionCodes.BGR2HSV);
@@ -153,6 +173,7 @@ public sealed class DraftDetector : IDisposable {
         _banLogo.Dispose();
         _banSkipped.Dispose();
         _banned.Dispose();
+        _playerMenu.Dispose();
         _lastProfileKey?.Dispose();
         _previousProfile?.Dispose();
         _draft.Dispose();
@@ -389,6 +410,28 @@ public sealed class DraftDetector : IDisposable {
         _draft.Finished = true;
     }
 
+    /// <summary>Notes which slot a right-click menu is open for, if one is.</summary>
+    private void CheckPlayerMenu(Mat gray, TimeSpan time) {
+        foreach (var area in DraftLayout.PlayerMenuAreas) {
+            using var roi = new Mat(gray, area);
+            using var result = new Mat();
+            Cv2.MatchTemplate(roi, _playerMenu, result, TemplateMatchModes.CCoeffNormed);
+            result.MinMaxLoc(out _, out double score, out _, out var at);
+            if (score < PlayerMenuMinScore) {
+                continue;
+            }
+
+            var top = new Point(area.X + at.X - DraftLayout.PlayerMenuLineOffset.X, area.Y + at.Y - DraftLayout.PlayerMenuLineOffset.Y);
+            var ours = top.X < DraftLayout.Width / 2;
+            var slot = Enumerable.Range(ours ? 0 : 5, 5).MinBy(s => Math.Abs(DraftLayout.PortraitCentres[s].Y - top.Y));
+            if (Math.Abs(DraftLayout.PortraitCentres[slot].Y - top.Y) <= DraftLayout.PlayerMenuReach) {
+                _menu = (slot, time);
+            }
+
+            return;
+        }
+    }
+
     private void CheckProfile(Mat frame, Mat gray, TimeSpan time, List<DraftEvent> events) {
         if (!Matches(gray, DraftLayout.ProfileTabs, _profileTabs, 0.7)) {
             _profileStable = 0;
@@ -396,6 +439,18 @@ public sealed class DraftDetector : IDisposable {
             _previousProfile = null;
             return;
         }
+
+        // Whose profile this is: the slot whose menu was just used, else, for a page that has
+        // stayed open, whoever it was when it opened.
+        if (_menu is { } menu) {
+            _profileSlot = time - menu.Time <= MenuToProfile ? menu.Slot : null;
+            _menu = null;
+        }
+        else if (_profileSeen is { } seen && time - seen > ProfileGone) {
+            _profileSlot = null;
+        }
+
+        _profileSeen = time;
 
         // A tab's content loads after its frame, so wait until the whole page has held still:
         // three samples in a row nearly the same.
@@ -411,7 +466,7 @@ public sealed class DraftDetector : IDisposable {
         if (_profileStable >= 2 && (_lastProfileKey is null || MeanDifference(_lastProfileKey, key) > 4)) {
             _lastProfileKey?.Dispose();
             _lastProfileKey = key.Clone();
-            events.Add(new ProfileShown(time, frame.Clone()));
+            events.Add(new ProfileShown(time, frame.Clone(), _profileSlot));
         }
     }
 

@@ -44,6 +44,22 @@ public static class DraftLayout {
     /// <summary>The profile window, from its title bar down.</summary>
     public static readonly Rect ProfilePage = new(305, 130, 1310, 820);
 
+    /// <summary>Centre of each player slot's portrait hexagon.</summary>
+    public static readonly IReadOnlyList<Point> PortraitCentres = Mirror([new(120, 140), new(218, 315), new(120, 485), new(218, 650), new(120, 825)]);
+
+    /// <summary>
+    /// Where the menu a right-click on a player opens (Whisper, View Profile, ..., Block
+    /// Communication) can be when it's for a draft slot: by the slots, not over the chat. The
+    /// menu's top left is where the click was, inside the slot's portrait.
+    /// </summary>
+    public static readonly Rect[] PlayerMenuAreas = [new(0, 0, 720, Height), new(Width - 720, 0, 720, Height - 160)];
+
+    /// <summary>From the menu's "Block Communication" line to the menu's top left corner.</summary>
+    public static readonly Point PlayerMenuLineOffset = new(11, 182);
+
+    /// <summary>How far a menu's top may be from its slot's portrait centre.</summary>
+    public const int PlayerMenuReach = 85;
+
     public static bool IsOurs(int playerSlot) => playerSlot < 5;
 
     public static bool IsOurBan(int banSlot) => banSlot < 3;

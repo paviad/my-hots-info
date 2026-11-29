@@ -29,6 +29,8 @@ public sealed record PickLocked(TimeSpan Time, DraftSide Side, int Slot, string 
 
 /// <summary>
 /// A player's profile page has been on screen long enough to read. The frame is a full
-/// 1920x1080 copy owned by the receiver.
+/// 1920x1080 copy owned by the receiver. <see cref="Slot"/> is the player slot (0-9, as for
+/// <see cref="PickLocked.Slot"/>) whose right-click menu opened the profile, null when it was
+/// opened some other way or the menu wasn't seen.
 /// </summary>
-public sealed record ProfileShown(TimeSpan Time, Mat Frame) : DraftEvent(Time);
+public sealed record ProfileShown(TimeSpan Time, Mat Frame, int? Slot = null) : DraftEvent(Time);
