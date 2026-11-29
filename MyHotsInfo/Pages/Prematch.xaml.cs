@@ -41,7 +41,7 @@ public partial class Prematch : ContentPage, IQueryAttributable {
         // A slot's saved profile is that of its most recently met candidate that has one.
         using var scope = _svcp.CreateScope();
         var store = scope.ServiceProvider.GetRequiredService<ProfileStore>();
-        var saved = await store.Load([.. slots.SelectMany(s => s.AllCandidates.Select(c => c.BattleTag))]);
+        var saved = await store.Load(slots.SelectMany(s => s.AllCandidates.Select(c => c.BattleTag)).ToArray());
 
         // Players looked up by their profile's full BattleTag, for slots whose name wasn't looked
         // up; null when you never met them.
