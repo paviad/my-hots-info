@@ -31,7 +31,9 @@ public partial class Prematch : ContentPage, IQueryAttributable {
     /// Shows each slot's saved profile, and keeps showing the profiles opened during this draft
     /// on the slots they belong to as they come in.
     /// </summary>
-    private async Task ShowProfiles(List<PrematchSlot> slots, DraftBoard board) {
+    /// <param name="slots">Our team's slots, then theirs, in the draft screen's order.</param>
+    /// <param name="myTags">The tag numbers of your accounts.</param>
+    private async Task ShowProfiles(List<PrematchSlot> slots, DraftBoard board, HashSet<int> myTags) {
         if (_profilesChanged is not null) {
             board.ProfilesChanged -= _profilesChanged;
         }
@@ -40,6 +42,11 @@ public partial class Prematch : ContentPage, IQueryAttributable {
         using var scope = _svcp.CreateScope();
         var store = scope.ServiceProvider.GetRequiredService<ProfileStore>();
         var saved = await store.Load([.. slots.SelectMany(s => s.AllCandidates.Select(c => c.BattleTag))]);
+
+        // Players looked up by their profile's full BattleTag, for slots whose name wasn't looked
+        // up; null when you never met them.
+        var byTag = new Dictionary<int, PrematchCandidate?>();
+        var lookingUp = new HashSet<int>();
 
         _profilesChanged = Show;
         board.ProfilesChanged += _profilesChanged;
@@ -56,7 +63,21 @@ public partial class Prematch : ContentPage, IQueryAttributable {
 
             foreach (var slot in slots) {
                 if (live.TryGetValue(slot, out var now)) {
-                    slot.Narrow(now.Tag);
+                    if ((slot.MaybeMe || slot.IsMe == true) && myTags.Contains(now.Tag)) {
+                        // Your own profile; who's you is settled below.
+                    }
+                    else if (slot.MaybeMe || GenericNames.Contains(slot.Name)) {
+                        // Its name wasn't looked up, as it's yours or hidden: look up the tag.
+                        if (byTag.TryGetValue(now.Tag, out var player)) {
+                            slot.Identify(now.Tag, player);
+                        }
+                        else {
+                            LookUp(now.Name ?? slot.Name, now.Tag);
+                        }
+                    }
+                    else {
+                        slot.Narrow(now.Tag);
+                    }
                 }
 
                 var old = SavedOf(slot);
@@ -67,14 +88,53 @@ public partial class Prematch : ContentPage, IQueryAttributable {
                     slot.Profile.Set(old, live: false);
                 }
             }
+
+            // Of the slots that may be you, one with your profile is you; else, once the others'
+            // profiles showed someone else, the one left is.
+            List<PrematchSlot> maybe = [.. slots.Where(s => s.MaybeMe)];
+            List<PrematchSlot> me = [.. maybe.Where(s => live.TryGetValue(s, out var p) && myTags.Contains(p.Tag))];
+            List<PrematchSlot> unsure = [.. maybe.Where(s => !live.ContainsKey(s))];
+            foreach (var slot in maybe) {
+                if (me.Contains(slot) || me.Count == 0 && unsure is [var last] && last == slot) {
+                    slot.SetMe(true, "You");
+                }
+                else if (live.ContainsKey(slot) || me.Count > 0) {
+                    slot.SetMe(false, live.ContainsKey(slot) ? null : $"Another {slot.Name}");
+                }
+            }
+        }
+
+        // Fills in a slot identified by its profile's tag, then shows the profiles again.
+        async void LookUp(string name, int tag) {
+            if (!lookingUp.Add(tag)) {
+                return;
+            }
+
+            try {
+                using var lookupScope = _svcp.CreateScope();
+                var players = await lookupScope.ServiceProvider.GetRequiredService<PlayerQuery>().QueryByName($"{name}#{tag}", true);
+                byTag[tag] = players.Where(p => p.Totals.NumGames > 0).Select(ToCandidate).FirstOrDefault();
+                Show();
+            }
+            catch (Exception) {
+                // Leave the slot as it was; a later profile change tries again.
+                lookingUp.Remove(tag);
+            }
         }
 
         SavedProfile? SavedOf(PrematchSlot slot) =>
             slot.AllCandidates.Select(c => saved.GetValueOrDefault(c.BattleTag)).FirstOrDefault(p => p is not null);
 
-        // By the tag of one of the slot's candidates; else by name; an unreadable name goes to
-        // the one slot whose name couldn't be read either, if there's just one.
+        // By the slot whose menu opened it, if its name agrees (a loading screen may order
+        // players differently); else by the tag of one of the slot's candidates; else by name;
+        // an unreadable name goes to the one slot whose name couldn't be read either, if there's
+        // just one.
         PrematchSlot? SlotOf(LiveProfile profile) {
+            if (profile.Slot is { } s && s < slots.Count
+                && (profile.Name is null || slots[s].NameUnread || ProfileStore.NamesAlike(slots[s].Name, profile.Name))) {
+                return slots[s];
+            }
+
             List<PrematchSlot> byTag = [.. slots.Where(s => s.CandidateTags.Contains(profile.Tag))];
             if (byTag.Count > 1 && profile.Name is { } tagName) {
                 byTag = [.. byTag.Where(s => ProfileStore.NamesAlike(s.Name, tagName))];
@@ -85,7 +145,7 @@ public partial class Prematch : ContentPage, IQueryAttributable {
             }
 
             List<PrematchSlot> byName = profile.Name is { } name
-                ? [.. slots.Where(s => !s.NameUnread && ProfileStore.NamesAlike(s.Name, name))]
+                ? [.. slots.Where(s => !s.NameUnread && ProfileStore.NamesAlike(s.Name, name) && (s.IsMe != true || myTags.Contains(profile.Tag)))]
                 : [.. slots.Where(s => s.NameUnread)];
             return byName.Count == 1 ? byName[0] : null;
         }
@@ -112,6 +172,7 @@ public partial class Prematch : ContentPage, IQueryAttributable {
             using var scope = _svcp.CreateScope();
             var playerQuery = scope.ServiceProvider.GetRequiredService<PlayerQuery>();
             var myNames = await playerQuery.GetMyNames();
+            var myTags = await playerQuery.GetMyTags();
             var matcher = await playerQuery.GetNameMatcher();
 
             var left = slots.Take(5).ToList();
@@ -123,15 +184,20 @@ public partial class Prematch : ContentPage, IQueryAttributable {
             var known = meLeft != meRight;
             var (mine, other) = meRight && !meLeft ? (right, left) : (left, right);
 
+            // Your name on the team that isn't yours is a namesake. On your team (or either, when
+            // the teams can't be told apart), one slot with your name is you; several are you and
+            // namesakes, e.g. "Player", which is also the name the game shows for hidden names.
+            var myCount = (known ? mine : slots).Count(myNames.Contains);
+
             // The draft detector knows our team as the draft screen's left side, which is the
             // owner's team; slots keep the screen's top-to-bottom order.
             var board = _svcp.GetRequiredService<DraftBoard>();
             var myTeam = new PrematchTeam(known ? "Your team" : "Left team", known ? MyTeamColor : UnknownTeamColor,
-                WithPicks(await BuildSlots(mine), board.Ours), board.Ours);
+                WithPicks(await BuildSlots(mine, true), board.Ours), board.Ours);
             var otherTeam = new PrematchTeam(known ? "Enemy team" : "Right team", known ? OtherTeamColor : UnknownTeamColor,
-                WithPicks(await BuildSlots(other), board.Theirs), board.Theirs);
+                WithPicks(await BuildSlots(other, !known), board.Theirs), board.Theirs);
             BindingContext = PrematchViewModel.Loaded(myTeam, otherTeam);
-            await ShowProfiles([.. myTeam.Slots, .. otherTeam.Slots], board);
+            await ShowProfiles([.. myTeam.Slots, .. otherTeam.Slots], board, myTags);
 
             static List<PrematchSlot> WithPicks(List<PrematchSlot> slots, DraftBoardSide side) {
                 for (var i = 0; i < slots.Count && i < side.Picks.Length; i++) {
@@ -141,22 +207,22 @@ public partial class Prematch : ContentPage, IQueryAttributable {
                 return slots;
             }
 
-            async Task<List<PrematchSlot>> BuildSlots(List<string> names) {
+            async Task<List<PrematchSlot>> BuildSlots(List<string> names, bool mayBeMine) {
                 List<PrematchSlot> rc = [];
                 foreach (var name in names) {
-                    rc.Add(await BuildSlot(name));
+                    rc.Add(await BuildSlot(name, mayBeMine));
                 }
 
                 return rc;
             }
 
-            async Task<PrematchSlot> BuildSlot(string name) {
+            async Task<PrematchSlot> BuildSlot(string name, bool mayBeMine) {
                 if (name == "") {
                     return PrematchSlot.Unread();
                 }
 
-                if (myNames.Contains(name)) {
-                    return PrematchSlot.Plain(name, "You");
+                if (mayBeMine && myNames.Contains(name)) {
+                    return myCount == 1 ? PrematchSlot.Me(name) : PrematchSlot.PossiblyMe(name);
                 }
 
                 // Check after resolving: OCR often misreads "Player" as "PIayer" and the like.
@@ -176,23 +242,22 @@ public partial class Prematch : ContentPage, IQueryAttributable {
                 return PrematchSlot.WithCandidates(title, [.. players.Select(ToCandidate)], DateTime.UtcNow);
             }
 
-            static PrematchCandidate ToCandidate(PlayerQuery.PlayerRecord p) {
-                var t = p.Totals;
-
-                var heroes =
-                    from kv in p.ByHero
-                    orderby kv.Value.NumGames descending
-                    select new PrematchHeroRecord(kv.Key, kv.Value.NumGames, kv.Value.Wins);
-
-                return new PrematchCandidate(p.BattleTag!, t.NumGames, p.LastMet,
-                    Record(t.WeWon, t.WeLost), Record(t.WeBeatThem, t.TheyBeatUs), [.. heroes.Take(6)]);
-            }
         }
         catch (Exception e) {
             BindingContext = PrematchViewModel.Failed($"Couldn't load player stats: {e.Message}");
         }
+    }
 
-        return;
+    private static PrematchCandidate ToCandidate(PlayerQuery.PlayerRecord p) {
+        var t = p.Totals;
+
+        var heroes =
+            from kv in p.ByHero
+            orderby kv.Value.NumGames descending
+            select new PrematchHeroRecord(kv.Key, kv.Value.NumGames, kv.Value.Wins);
+
+        return new PrematchCandidate(p.BattleTag!, t.NumGames, p.LastMet,
+            Record(t.WeWon, t.WeLost), Record(t.WeBeatThem, t.TheyBeatUs), [.. heroes.Take(6)]);
 
         // "games · share you won", or a dash when there were none
         static string Record(int won, int lost) => won + lost == 0 ? "–" : $"{won + lost} · {1.0 * won / (won + lost):P0}";

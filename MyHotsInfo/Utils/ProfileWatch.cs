@@ -65,17 +65,18 @@ public class ProfileWatch(DraftBoard board, IServiceProvider services, ILogger<P
         await foreach (var page in _pages.Reader.ReadAllAsync(cancellationToken)) {
             try {
                 ProfileReading reading;
+                var slot = page.Slot;
                 using (page.Frame) {
                     reading = await Task.Run(() => reader.Read(page.Frame), cancellationToken);
                 }
 
-                logger.LogInformation("Profile: {name} #{tag} {tab}", reading.Name, reading.Tag, reading.Tab);
+                logger.LogInformation("Profile: {name} #{tag} {tab}, slot {slot}", reading.Name, reading.Tag, reading.Tab, slot);
                 if (!reading.IsComplete) {
                     continue;
                 }
 
                 var at = DateTimeOffset.Now;
-                MainThread.BeginInvokeOnMainThread(() => board.AddProfile(reading, at));
+                MainThread.BeginInvokeOnMainThread(() => board.AddProfile(reading, slot, at));
                 await SaveOrHold(reading, at);
             }
             catch (Exception x) when (x is not OperationCanceledException) {

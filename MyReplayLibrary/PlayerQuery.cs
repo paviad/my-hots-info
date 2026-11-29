@@ -239,6 +239,10 @@ public class PlayerQuery(ReplayDbContext dc) {
         return names.ToHashSet(StringComparer.OrdinalIgnoreCase);
     }
 
+    /// <summary>The tag numbers of the owner's accounts.</summary>
+    public async Task<HashSet<int>> GetMyTags() =>
+        (await dc.ReplayCharacters.Where(r => r.IsMe).Select(r => r.Player.BattleTag).Distinct().ToListAsync()).ToHashSet();
+
     public async Task<List<PlayerRecord>> QueryByName(string name, bool caseSensitive = false) {
         List<PlayerEntry> players;
         if (name.Contains('#')) {

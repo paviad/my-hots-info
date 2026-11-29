@@ -21,15 +21,16 @@ public class DraftBoard {
     /// <summary>Raised when <see cref="Profiles"/> changes.</summary>
     public event Action? ProfilesChanged;
 
-    public void AddProfile(ProfileReading reading, DateTimeOffset at) {
+    /// <param name="slot">The player slot whose menu opened the profile, if known.</param>
+    public void AddProfile(ProfileReading reading, int? slot, DateTimeOffset at) {
         if (reading.Tag is not { } tag) {
             return;
         }
 
         var profile = SavedProfile.From(reading, at);
         _profiles[tag] = _profiles.TryGetValue(tag, out var old)
-            ? new LiveProfile(reading.Name ?? old.Name, tag, old.Profile.Merge(profile))
-            : new LiveProfile(reading.Name, tag, profile);
+            ? new LiveProfile(reading.Name ?? old.Name, tag, old.Profile.Merge(profile), slot ?? old.Slot)
+            : new LiveProfile(reading.Name, tag, profile, slot);
         ProfilesChanged?.Invoke();
     }
 
@@ -63,8 +64,12 @@ public class DraftBoard {
     private DraftBoardSide Side(DraftSide side) => side == DraftSide.Ours ? Ours : Theirs;
 }
 
-/// <summary>A profile opened during the draft. <see cref="Name"/> is null when it couldn't be read.</summary>
-public sealed record LiveProfile(string? Name, int Tag, SavedProfile Profile);
+/// <summary>
+/// A profile opened during the draft. <see cref="Name"/> is null when it couldn't be read.
+/// <see cref="Slot"/> is the player slot (0-4 ours, 5-9 theirs, top to bottom) it was opened
+/// from, when known.
+/// </summary>
+public sealed record LiveProfile(string? Name, int Tag, SavedProfile Profile, int? Slot);
 
 /// <summary>One team's three bans and five picks, in screen order.</summary>
 public class DraftBoardSide {

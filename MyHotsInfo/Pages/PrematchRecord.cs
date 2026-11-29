@@ -58,7 +58,63 @@ public class PrematchSlot : INotifyPropertyChanged {
     /// <summary>The tag numbers of the players this slot may be.</summary>
     public IEnumerable<int> CandidateTags => AllCandidates.Select(c => c.TagNumber).OfType<int>();
 
+    /// <summary>
+    /// The slot has one of your names, but so does another slot on your team: it's you or a
+    /// namesake (the game's placeholder name "Player" is also a name some players really have).
+    /// </summary>
+    public bool MaybeMe { get; private init; }
+
+    /// <summary>A profile opened from this slot showed whether it's you; null until then.</summary>
+    public bool? IsMe { get; private set; }
+
     public static PrematchSlot Plain(string name, string status) => new(name, status, [], []);
+
+    public static PrematchSlot Me(string name) => new(name, "You", [], []) { IsMe = true };
+
+    public static PrematchSlot PossiblyMe(string name) => new(name, $"You, or another {name}", [], []) { MaybeMe = true };
+
+    /// <summary>
+    /// Settles whether a slot that may be you is: by its profile, or by elimination. A null
+    /// <paramref name="status"/> leaves the status as it is.
+    /// </summary>
+    public void SetMe(bool isMe, string? status) {
+        IsMe = isMe;
+        if (status is not null) {
+            SetStatus(status);
+        }
+    }
+
+    /// <summary>
+    /// The player's profile showed their tag, for a slot whose name wasn't looked up (a hidden
+    /// or shared name): shows that one player, or that you haven't met them.
+    /// </summary>
+    public void Identify(int tag, PrematchCandidate? player) {
+        if (Candidates.Count == 1 && Candidates[0] == player && _folded.Count == 0) {
+            return;
+        }
+
+        Candidates.Clear();
+        if (player is not null) {
+            Candidates.Add(player);
+        }
+
+        _folded.Clear();
+        FoldedText = null;
+        SetStatus(player is null ? $"#{tag} · no games together" : null);
+        foreach (var name in new[] { nameof(FoldedText), nameof(HasCandidates), nameof(HasFolded) }) {
+            PropertyChanged?.Invoke(this, new(name));
+        }
+    }
+
+    private void SetStatus(string? status) {
+        if (Status == status) {
+            return;
+        }
+
+        Status = status;
+        PropertyChanged?.Invoke(this, new(nameof(Status)));
+        PropertyChanged?.Invoke(this, new(nameof(HasStatus)));
+    }
 
     public static PrematchSlot Unread() => new("—", "Couldn't read name", [], []) { NameUnread = true };
 
