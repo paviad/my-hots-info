@@ -53,6 +53,9 @@ public sealed class DraftDetector : IDisposable {
 
     private const double PortraitSure = 0.75;
 
+    /// <summary>Frames a banner is read on before an unclear reading is taken anyway; it shows for about three seconds.</summary>
+    private const int MaxBannerTries = 6;
+
     /// <summary>How recently a ban slot's border must have lit up for the slot to count as the one banning.</summary>
     private static readonly TimeSpan PulseRecent = TimeSpan.FromSeconds(2);
 
@@ -260,13 +263,13 @@ public sealed class DraftDetector : IDisposable {
         d.BannerOn = showing;
         if (!showing) {
             d.BannerPending = false;
+            d.BannerTries = 0;
         }
 
         if (!d.BannerPending || BanningSlots(time) is not [_, ..] slots) {
             return;
         }
 
-        d.BannerPending = false;
         var (hero, heroScore) = ("", 0.0);
         using (var name = BanBanner.NameCrop(frame, at, _banned.Size())) {
             if (name is not null) {
@@ -293,10 +296,18 @@ public sealed class DraftDetector : IDisposable {
             using var crop = new Mat(frame, DraftLayout.BanCrop(s));
             var (portrait, portraitScore) = _portraits.Identify(crop);
             if (portraitScore >= PortraitSure || heroScore < BannerMinScore) {
+                // Neither the name nor the portrait is clear on this frame (a sparkle crossing
+                // the letters): read the banner again on the next frames while it lasts.
+                if (portraitScore < PortraitSure && ++d.BannerTries < MaxBannerTries) {
+                    return;
+                }
+
                 (hero, heroScore) = (portrait, portraitScore);
             }
         }
 
+        d.BannerPending = false;
+        d.BannerTries = 0;
         d.Bans[s].Done = true;
         d.Bans[s].Unresolved = false;
         events.Add(new BanLocked(time, DraftLayout.IsOurBan(s) ? DraftSide.Ours : DraftSide.Theirs, s, hero, heroScore));
@@ -597,6 +608,9 @@ public sealed class DraftDetector : IDisposable {
 
         /// <summary>A banner appeared whose ban hasn't been assigned to a slot yet.</summary>
         public bool BannerPending { get; set; }
+
+        /// <summary>Frames the pending banner has been read on without a clear answer.</summary>
+        public int BannerTries { get; set; }
 
         /// <summary>Since when the screen has shown nothing banned or picked, after lock-ins.</summary>
         public TimeSpan? EmptySince { get; set; }

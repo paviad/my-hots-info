@@ -9,8 +9,12 @@ namespace MyReplayLibrary.Draft;
 /// a player's name instead of "BANNED".
 /// </summary>
 internal static class BanBanner {
-    /// <summary>Above this the banner has appeared; it counts as gone again below <see cref="OffScore"/>.</summary>
-    public const double OnScore = 0.5;
+    /// <summary>
+    /// Above this the banner has appeared; it counts as gone again below <see cref="OffScore"/>.
+    /// A real banner scores about 0.8 from its second frame. A pick banner's player name can come
+    /// close to "BANNED" (XERANDES reached 0.51 and was taken for a ban), so this stays well above that.
+    /// </summary>
+    public const double OnScore = 0.65;
 
     public const double OffScore = 0.35;
 
