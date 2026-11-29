@@ -56,6 +56,9 @@ public sealed class DraftDetector : IDisposable {
     /// <summary>Frames a banner is read on before an unclear reading is taken anyway; it shows for about three seconds.</summary>
     private const int MaxBannerTries = 6;
 
+    /// <summary>How long a banner must be missing before it counts as gone; bans are seconds apart.</summary>
+    private static readonly TimeSpan BannerGone = TimeSpan.FromSeconds(0.75);
+
     /// <summary>How recently a ban slot's border must have lit up for the slot to count as the one banning.</summary>
     private static readonly TimeSpan PulseRecent = TimeSpan.FromSeconds(2);
 
@@ -256,17 +259,26 @@ public sealed class DraftDetector : IDisposable {
         var d = _draft;
         var (score, at) = BanBanner.Find(frame, _banned);
         var showing = score > (d.BannerOn ? BanBanner.OffScore : BanBanner.OnScore);
-        if (showing && !d.BannerOn) {
-            d.BannerPending = true;
+        if (showing) {
+            d.BannerLost = null;
+            if (!d.BannerOn) {
+                d.BannerOn = true;
+                d.BannerPending = true;
+            }
+        }
+        else if (d.BannerOn) {
+            // One frame can miss a banner that is still sliding across (a flash over its
+            // letters). Taking it as a new banner when it is found again would ban its hero twice.
+            d.BannerLost ??= time;
+            if (time - d.BannerLost >= BannerGone) {
+                d.BannerOn = false;
+                d.BannerPending = false;
+                d.BannerTries = 0;
+                d.BannerLost = null;
+            }
         }
 
-        d.BannerOn = showing;
-        if (!showing) {
-            d.BannerPending = false;
-            d.BannerTries = 0;
-        }
-
-        if (!d.BannerPending || BanningSlots(time) is not [_, ..] slots) {
+        if (!showing || !d.BannerPending || BanningSlots(time) is not [_, ..] slots) {
             return;
         }
 
@@ -611,6 +623,9 @@ public sealed class DraftDetector : IDisposable {
 
         /// <summary>Frames the pending banner has been read on without a clear answer.</summary>
         public int BannerTries { get; set; }
+
+        /// <summary>When a banner still counted as showing was last found missing.</summary>
+        public TimeSpan? BannerLost { get; set; }
 
         /// <summary>Since when the screen has shown nothing banned or picked, after lock-ins.</summary>
         public TimeSpan? EmptySince { get; set; }
