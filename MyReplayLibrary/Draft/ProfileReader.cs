@@ -384,7 +384,11 @@ public sealed partial class ProfileReader : IDisposable {
     }
 
     /// <summary>The tag's digits, after a '#' or what the '#' was misread as.</summary>
-    [GeneratedRegex(@"(\d{3,6})\s*$")]
+    /// <summary>
+    /// The tag's digits: after the '#' when it was read, else the last run of digits. Tags have
+    /// up to 7 digits (newer accounts, e.g. #2141801); stopping at 6 dropped the first one.
+    /// </summary>
+    [GeneratedRegex(@"(?:#\s*|^|\D)(\d{3,8})\s*$")]
     private static partial Regex TagRegex();
 
     [GeneratedRegex(@"\d[\d,]*")]
