@@ -9,6 +9,20 @@
     <ContentPage.Resources>
         <ResourceDictionary>
             <utils:HeroToImageConverter x:Key="HeroToImageConverter" />
+
+            <Style x:Key="Dim" TargetType="Label">
+                <Setter Property="TextColor" Value="{StaticResource Gray400}" />
+                <Setter Property="VerticalTextAlignment" Value="Center" />
+            </Style>
+
+            <!-- A hero on a profile line: round portrait, with a count beside it when there is one -->
+            <DataTemplate x:Key="ProfileHeroTemplate" x:DataType="pages:ProfileHero">
+                <HorizontalStackLayout Spacing="2" Margin="0,0,6,0" ToolTipProperties.Text="{Binding ToolTip}">
+                    <Image Source="{Binding Hero, Converter={StaticResource HeroToImageConverter}, ConverterParameter='circle'}"
+                           WidthRequest="28" HeightRequest="28" />
+                    <Label Text="{Binding Count}" IsVisible="{Binding HasCount}" Style="{StaticResource Dim}" />
+                </HorizontalStackLayout>
+            </DataTemplate>
         </ResourceDictionary>
     </ContentPage.Resources>
 
@@ -19,7 +33,33 @@
                 <CollectionView.ItemTemplate>
                     <DataTemplate x:DataType="pages:PlayerStatsRecord">
                         <VerticalStackLayout Margin="0,0,0,30">
-                            <Label Text="{Binding BattleTag}" FontSize="20" Margin="0,0,0,10" />
+                            <Label Text="{Binding BattleTag}" FontSize="20" Margin="0,0,0,6" />
+                            <!-- What their in-game profile last showed -->
+                            <ContentView BindingContext="{Binding Profile}" Margin="0,0,0,14">
+                                <Grid x:DataType="pages:PrematchProfile">
+                                    <Label Text="No profile read yet: open their profile in the game while this app runs"
+                                           IsVisible="{Binding NoProfile}" Style="{StaticResource Dim}" />
+                                    <VerticalStackLayout IsVisible="{Binding HasProfile}" Spacing="6">
+                                        <HorizontalStackLayout Spacing="10">
+                                            <Label Text="{Binding Headline}" VerticalTextAlignment="Center" />
+                                            <Label Text="{Binding Age}" Style="{StaticResource Dim}" />
+                                        </HorizontalStackLayout>
+                                        <HorizontalStackLayout Spacing="8">
+                                            <Label Text="Most played" Style="{StaticResource Dim}" IsVisible="{Binding HasMostPlayed}" />
+                                            <HorizontalStackLayout BindableLayout.ItemsSource="{Binding MostPlayed}"
+                                                                   BindableLayout.ItemTemplate="{StaticResource ProfileHeroTemplate}"
+                                                                   Margin="0,0,16,0" />
+                                            <Label Text="Top XP" Style="{StaticResource Dim}" IsVisible="{Binding HasTopXp}" />
+                                            <HorizontalStackLayout BindableLayout.ItemsSource="{Binding TopXp}"
+                                                                   BindableLayout.ItemTemplate="{StaticResource ProfileHeroTemplate}"
+                                                                   Margin="0,0,16,0" />
+                                            <Label Text="Recent" Style="{StaticResource Dim}" IsVisible="{Binding HasRecent}" />
+                                            <HorizontalStackLayout BindableLayout.ItemsSource="{Binding Recent}"
+                                                                   BindableLayout.ItemTemplate="{StaticResource ProfileHeroTemplate}" />
+                                        </HorizontalStackLayout>
+                                    </VerticalStackLayout>
+                                </Grid>
+                            </ContentView>
                             <Grid ColumnDefinitions="2*,*,*,*,*,*,*,*" ColumnSpacing="10" Margin="0,0,0,5">
                                 <Label Text="They Played" />
                                 <Label Text="Games" Grid.Column="1" />

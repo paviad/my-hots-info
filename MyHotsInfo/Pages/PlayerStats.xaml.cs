@@ -1,4 +1,5 @@
 using MyReplayLibrary;
+using MyReplayLibrary.Draft;
 
 namespace MyHotsInfo.Pages;
 
@@ -18,13 +19,14 @@ public partial class PlayerStats : ContentPage, IQueryAttributable {
 
             using var scope = _svcp.CreateScope();
             var playerQuery = scope.ServiceProvider.GetRequiredService<PlayerQuery>();
-            var results = await playerQuery.QueryByName(battleTag);
-
-            var records = results
+            var results = (await playerQuery.QueryByName(battleTag))
                 .Where(r => r.Totals.NumGames > 0)
-                .Select(ToRecord)
                 .ToList();
 
+            var profiles = await scope.ServiceProvider.GetRequiredService<ProfileStore>()
+                .Load(results.Select(r => r.BattleTag!).ToList());
+
+            var records = results.Select(r => ToRecord(r, profiles.GetValueOrDefault(r.BattleTag!))).ToList();
             BindingContext = new PlayerStatsViewModel(records);
         }
         catch (Exception e) {
@@ -33,13 +35,15 @@ public partial class PlayerStats : ContentPage, IQueryAttributable {
 
         return;
 
-        static PlayerStatsRecord ToRecord(PlayerQuery.PlayerRecord record) {
+        static PlayerStatsRecord ToRecord(PlayerQuery.PlayerRecord record, SavedProfile? saved) {
             var heroes =
                 from kv in record.ByHero
                 orderby kv.Value.NumGames descending
                 select new PlayerStatsRow(kv.Key, kv.Key, kv.Value);
 
-            return new(record.BattleTag!, [new(null, "Overall", record.Totals), .. heroes]);
+            var profile = new PrematchProfile();
+            profile.Set(saved, live: false);
+            return new(record.BattleTag!, [new(null, "Overall", record.Totals), .. heroes], profile);
         }
     }
 }

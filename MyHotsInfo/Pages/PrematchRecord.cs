@@ -216,6 +216,7 @@ public class PrematchProfile : INotifyPropertyChanged {
     public event PropertyChangedEventHandler? PropertyChanged;
 
     public bool HasProfile { get; private set; }
+    public bool NoProfile => !HasProfile;
 
     /// <summary>E.g. "Diamond 3 · level 1085 · 4,994 games".</summary>
     public string? Headline { get; private set; }
@@ -260,7 +261,7 @@ public class PrematchProfile : INotifyPropertyChanged {
             ];
 
         foreach (var name in new[] {
-                     nameof(HasProfile), nameof(Headline), nameof(Age), nameof(MostPlayed), nameof(TopXp), nameof(Recent),
+                     nameof(HasProfile), nameof(NoProfile), nameof(Headline), nameof(Age), nameof(MostPlayed), nameof(TopXp), nameof(Recent),
                      nameof(HasMostPlayed), nameof(HasTopXp), nameof(HasRecent),
                  }) {
             PropertyChanged?.Invoke(this, new(name));
