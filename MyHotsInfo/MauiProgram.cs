@@ -58,6 +58,7 @@ public static class MauiProgram {
         builder.Services.AddSingleton<DraftBoard>();
         builder.Services.AddSingleton<DraftWatch>();
         builder.Services.AddSingleton<ProfileWatch>();
+        builder.Services.AddSingleton<ProfileScanStatus>();
         builder.Services.AddScoped<ProfileStore>();
 
         var mauiApp = builder.Build();

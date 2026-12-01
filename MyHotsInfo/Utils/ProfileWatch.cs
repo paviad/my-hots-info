@@ -10,14 +10,17 @@ namespace MyHotsInfo.Utils;
 /// profile whose player can't be told yet (an unreadable name, or one not in the database) is
 /// saved when the game's replay arrives, which has every player's full BattleTag.
 /// </summary>
-public class ProfileWatch(DraftBoard board, IServiceProvider services, ILogger<ProfileWatch> logger) {
+public class ProfileWatch(DraftBoard board, ProfileScanStatus status, IServiceProvider services, ILogger<ProfileWatch> logger) {
     private readonly Channel<ProfileShown> _pages = Channel.CreateUnbounded<ProfileShown>();
     private readonly List<(ProfileReading Reading, DateTimeOffset At)> _unsaved = [];
     private readonly Lock _unsavedLock = new();
 
     /// <summary>Queues a captured page; the frame now belongs to this class.</summary>
     public void Add(ProfileShown page) {
-        if (!_pages.Writer.TryWrite(page)) {
+        if (_pages.Writer.TryWrite(page)) {
+            status.Captured();
+        }
+        else {
             page.Frame.Dispose();
         }
     }
@@ -63,8 +66,8 @@ public class ProfileWatch(DraftBoard board, IServiceProvider services, ILogger<P
         using var portraits = new HeroPortraits();
         using var reader = new ProfileReader(portraits.Keys);
         await foreach (var page in _pages.Reader.ReadAllAsync(cancellationToken)) {
+            ProfileReading? reading = null;
             try {
-                ProfileReading reading;
                 var slot = page.Slot;
                 using (page.Frame) {
                     reading = await Task.Run(() => reader.Read(page.Frame), cancellationToken);
@@ -76,11 +79,17 @@ public class ProfileWatch(DraftBoard board, IServiceProvider services, ILogger<P
                 }
 
                 var at = DateTimeOffset.Now;
-                MainThread.BeginInvokeOnMainThread(() => board.AddProfile(reading, slot, at));
+                var read = reading;
+                MainThread.BeginInvokeOnMainThread(() => board.AddProfile(read, slot, at));
                 await SaveOrHold(reading, at);
             }
             catch (Exception x) when (x is not OperationCanceledException) {
                 logger.LogWarning(x, "Couldn't read a profile page");
+                reading = null;
+            }
+            finally {
+                // Done once it's saved, too: the indicator's green means the profile is stored.
+                status.Read(reading);
             }
         }
     }

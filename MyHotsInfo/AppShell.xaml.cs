@@ -75,6 +75,7 @@ public partial class AppShell : Shell, IDisposable {
                 Margin = new Thickness(0, 0, 6, 0),
                 VerticalOptions = LayoutOptions.Center,
                 Children = {
+                    new Controls.ProfileScanIndicator(_svcp.GetRequiredService<ProfileScanStatus>()),
                     TitleBarButton("Screenshots", () => OpenFolder(AppPaths.ScreenshotsPath)),
                     TitleBarButton("Clips", () => OpenFolder(options.ClipsFolder)),
                     TitleBarButton("Last game", OpenLastGame),
