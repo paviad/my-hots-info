@@ -53,6 +53,12 @@ public sealed class DraftDetector : IDisposable {
 
     private const double PortraitSure = 0.75;
 
+    /// <summary>
+    /// A slot whose portrait matches the banner's hero this poorly doesn't show it (yet): its lock-in
+    /// flash still covers it, or the banner is another slot's.
+    /// </summary>
+    private const double BannerPortraitMatch = 0.6;
+
     /// <summary>Frames a banner is read on before an unclear reading is taken anyway; it shows for about three seconds.</summary>
     private const int MaxBannerTries = 6;
 
@@ -292,15 +298,22 @@ public sealed class DraftDetector : IDisposable {
         // Both teams' slots can light up together under one banner (a hidden enemy ban revealed
         // with ours, the other slot's border not yet lit): the banner names the hero whose
         // portrait is in its slot. The other slot is read from its portrait once it settles.
+        // Both slots can also lock in on one frame, still flashing white so neither shows its hero
+        // and the banner's slot doesn't count as filled: wait for its portrait to show.
         var s = slots[0];
         if (heroScore >= BannerMinScore) {
             var filled = Enumerable.Range(0, 6).Where(c => !d.Bans[c].Done && !IsEmpty(gray, c)).Union(slots).ToList();
-            if (filled.Count > 1) {
-                s = filled.MaxBy(c => {
+            var (best, match) = filled
+                .Select(c => {
                     using var crop = new Mat(frame, DraftLayout.BanCrop(c));
-                    return _portraits.Score(crop, hero);
-                });
+                    return (Slot: c, Score: _portraits.Score(crop, hero));
+                })
+                .MaxBy(c => c.Score);
+            if (match < BannerPortraitMatch && ++d.BannerTries < MaxBannerTries) {
+                return;
             }
+
+            s = best;
         }
 
         if (heroScore < BannerSure) {
