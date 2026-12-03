@@ -38,10 +38,12 @@ public sealed record ProfileReading(
     IReadOnlyList<RecentMatch>? Matches = null) {
     /// <summary>
     /// The tag and the open tab's content were read. A tab shows its frame before its content,
-    /// so a page caught while loading reads as an empty Summary, Roster or Match History.
+    /// so a page caught while loading reads as an empty Summary, Roster or Match History. A
+    /// Summary with no games (stats hidden, or none in the chosen game types) is read once its
+    /// role counts show they are all 0.
     /// </summary>
     public bool IsComplete => Tag is not null && Tab switch {
-        ProfileTab.Summary => MostPlayed is { Count: > 0 },
+        ProfileTab.Summary => MostPlayed is { Count: > 0 } || GamesPlayed == 0,
         ProfileTab.Roster => Roster is { Count: > 0 },
         ProfileTab.MatchHistory => Matches is { Count: > 0 },
         _ => false,
@@ -72,6 +74,8 @@ public sealed partial class ProfileReader : IDisposable {
     private static readonly Rect RankText = new(1290, 470, 300, 46);
     private static readonly Rect GamesPlayedText = new(1188, 672, 360, 30);
 
+    /// <summary>Under the games played chart: the games played in each role, from just past the first role's icon (read as a digit).</summary>
+    private static readonly Rect RoleGamesText = new(1208, 862, 382, 30);
 
     // Roster tab: 8 columns, 4 rows visible.
     private const int RosterX0 = 392;
@@ -255,14 +259,30 @@ public sealed partial class ProfileReader : IDisposable {
                 Number(Text(frame, new Rect(x, 588, 180, 20), CardSubText))));
         }
 
+        // No most played heroes: still loading, or the player has no games to show. A loading
+        // page reads "0 GAMES PLAYED" too, but its role counts come in first.
+        var games = mostPlayed.Count > 0 ? Number(Text(frame, GamesPlayedText)) : NoRoleGames(frame) ? 0 : null;
         return new(name, tag, ProfileTab.Summary,
             PlayerLevel: Digits(frame, PlayerLevelText),
             Rank: Rank(RankLine(frame)),
-            GamesPlayed: Number(Text(frame, GamesPlayedText)),
+            GamesPlayed: games,
             MostPlayed: mostPlayed);
     }
 
-    private static readonly string[] Leagues = ["Bronze", "Silver", "Gold", "Platinum", "Diamond", "Master", "Grandmaster"];
+    /// <summary>Every role's count under the games played chart reads 0.</summary>
+    private bool NoRoleGames(Mat frame) {
+        _engine.SetVariable("tessedit_char_whitelist", "0123456789, ");
+        try {
+            var counts = NumberRegex().Matches(Text(frame, RoleGamesText));
+            return counts.Count >= 4 && counts.All(c => c.Value == "0");
+        }
+        finally {
+            _engine.SetVariable("tessedit_char_whitelist", "");
+        }
+    }
+
+    /// <summary>Storm League ranks; "Placement" while the season's placement games are still to play.</summary>
+    private static readonly string[] Leagues = ["Bronze", "Silver", "Gold", "Platinum", "Diamond", "Master", "Grandmaster", "Placement"];
 
     /// <summary>
     /// The rank line, read as only the leagues' letters and the tiers: otherwise a "4" can come
