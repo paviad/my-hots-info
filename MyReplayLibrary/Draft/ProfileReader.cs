@@ -72,6 +72,7 @@ public sealed partial class ProfileReader : IDisposable {
     private static readonly Rect RankText = new(1290, 470, 300, 46);
     private static readonly Rect GamesPlayedText = new(1188, 672, 360, 30);
 
+
     // Roster tab: 8 columns, 4 rows visible.
     private const int RosterX0 = 392;
     private const double RosterDx = 96.3;
@@ -83,6 +84,13 @@ public sealed partial class ProfileReader : IDisposable {
     private const double HistoryDy = 48.73;
 
     private readonly TesseractEngine _engine;
+
+    /// <summary>
+    /// For the name: the screenshot reader's languages, so Cyrillic and accented names read too
+    /// (English alone reads "Бронебрюх" as "bpoHebplox"). Everything else on the page is English.
+    /// </summary>
+    private readonly TesseractEngine _names;
+
     private readonly IReadOnlyList<string> _heroes;
 
     /// <param name="heroes">Portrait keys of every hero (see <see cref="HeroPortraits"/>).</param>
@@ -90,9 +98,14 @@ public sealed partial class ProfileReader : IDisposable {
         _heroes = heroes;
         _engine = new(AppPaths.TessDataPath, "eng", EngineMode.LstmOnly) { DefaultPageSegMode = PageSegMode.SingleLine };
         _engine.SetVariable("debug_file", "NUL");
+        _names = new(AppPaths.TessDataPath, new OcrOptions().Languages, EngineMode.LstmOnly) { DefaultPageSegMode = PageSegMode.SingleLine };
+        _names.SetVariable("debug_file", "NUL");
     }
 
-    public void Dispose() => _engine.Dispose();
+    public void Dispose() {
+        _engine.Dispose();
+        _names.Dispose();
+    }
 
     public ProfileReading Read(Mat frame) {
         var (name, tag) = ReadHeader(frame);
@@ -111,7 +124,8 @@ public sealed partial class ProfileReader : IDisposable {
     private const int WordGap = 8;
 
     /// <summary>
-    /// The name and the number after '#'; a name that isn't plain Latin text comes back null.
+    /// The name and the number after '#'; a name that isn't read as letters and digits of one
+    /// script (e.g. Chinese, which isn't loaded) comes back null.
     /// Names have no spaces, so the first wide gap is the one before the '#'; the tag ends at
     /// the next one (an icon may follow it). Name and tag are read apart: read together, the
     /// '#' often comes out as a digit.
@@ -143,7 +157,7 @@ public sealed partial class ProfileReader : IDisposable {
         }
 
         // Both glow; a cutoff just under their own brightness keeps the glow out of the letters.
-        var nameText = Text(frame, new Rect(Header.X + nameStart - 3, Header.Y, nameEnd - nameStart + 6, Header.Height), threshold: 220);
+        var nameText = Text(frame, new Rect(Header.X + nameStart - 3, Header.Y, nameEnd - nameStart + 6, Header.Height), threshold: 220, engine: _names);
         // The tag is dimmer; read at a few cutoffs and go with the majority, since any one of
         // them now and then adds or changes a digit ("#2506" as "#25006").
         var tagRect = new Rect(Header.X + tagStart - 3, Header.Y, tagEnd - tagStart + 6, Header.Height);
@@ -162,9 +176,19 @@ public sealed partial class ProfileReader : IDisposable {
 
         int? tag = tags.Count == 0 ? null : tags.GroupBy(t => t).MaxBy(g => g.Count())!.Key;
         var name = nameText.Trim();
-        var plain = name.Length >= 2 && name.All(char.IsAsciiLetterOrDigit);
-        return (plain ? name : null, tag);
+        return (IsName(name) ? name : null, tag);
     }
+
+    /// <summary>
+    /// Letters and digits, the letters all Latin or all Cyrillic. A misread mixes them (a Latin
+    /// name with a Cyrillic "а" for an "a"), or brings in other marks.
+    /// </summary>
+    internal static bool IsName(string name) =>
+        name.Length >= 2
+        && name.All(char.IsLetterOrDigit)
+        && !(name.Any(IsCyrillic) && name.Any(c => char.IsLetter(c) && !IsCyrillic(c)));
+
+    private static bool IsCyrillic(char c) => c is >= (char)0x0400 and <= (char)0x04FF;
 
     /// <summary>How many rows of the word's columns have lit pixels, top to bottom.</summary>
     private static int Height(Mat value, (int Start, int End) word) {
@@ -361,8 +385,9 @@ public sealed partial class ProfileReader : IDisposable {
     /// brightness so coloured text reads too, turned dark on light and enlarged for Tesseract.
     /// The cutoff is <paramref name="threshold"/>, or chosen per region when null.
     /// <paramref name="whiteOnly"/> also drops saturated pixels, for white text on coloured art.
+    /// Read with <paramref name="engine"/>, or the English one.
     /// </summary>
-    internal string Text(Mat frame, Rect where, int? threshold = null, bool whiteOnly = false) {
+    internal string Text(Mat frame, Rect where, int? threshold = null, bool whiteOnly = false, TesseractEngine? engine = null) {
         using var region = new Mat(frame, where);
         using var hsv = region.CvtColor(ColorConversionCodes.BGR2HSV);
         using var value = hsv.ExtractChannel(2);
@@ -379,7 +404,7 @@ public sealed partial class ProfileReader : IDisposable {
         Cv2.CopyMakeBorder(binary, padded, 10, 10, 10, 10, BorderTypes.Constant, Scalar.White);
         Cv2.ImEncode(".png", padded, out var png);
         using var pix = Pix.LoadFromMemory(png);
-        using var page = _engine.Process(pix);
+        using var page = (engine ?? _engine).Process(pix);
         return page.GetText().Trim();
     }
 
