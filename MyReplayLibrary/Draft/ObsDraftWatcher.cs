@@ -105,7 +105,8 @@ public sealed class ObsDraftWatcher(ILogger<ObsDraftWatcher> logger) {
         var shot = await RequestAsync(client, "GetSourceScreenshot", new JsonObject {
             ["sourceName"] = source,
             ["imageFormat"] = "jpg",
-            ["imageWidth"] = DraftLayout.Width,
+            // Only the height: OBS keeps the game's proportions (1728x1080 for a 1920x1200 game),
+            // which the detector needs to place things; given both, it stretches to them.
             ["imageHeight"] = DraftLayout.Height,
             ["imageCompressionQuality"] = 90,
         }, cancellationToken);

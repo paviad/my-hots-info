@@ -59,6 +59,13 @@ public sealed class DraftDetector : IDisposable {
     /// </summary>
     private const double BannerPortraitMatch = 0.6;
 
+    /// <summary>
+    /// How well the profile page's tab strip must match. Its thin letters blur when a frame is
+    /// scaled down, e.g. from 1920x1200: pages there score 0.55-0.75 (0.8-1.0 at 1080), anything
+    /// else at most 0.3.
+    /// </summary>
+    private const double ProfileTabsMatch = 0.45;
+
     /// <summary>Frames a banner is read on before an unclear reading is taken anyway; it shows for about three seconds.</summary>
     private const int MaxBannerTries = 6;
 
@@ -117,19 +124,22 @@ public sealed class DraftDetector : IDisposable {
     public IReadOnlyList<string> Heroes => _portraits.Keys;
 
     /// <summary>
-    /// Looks at one frame. Frames that aren't 1920x1080 are scaled to it (the game's UI scales
-    /// with the window).
+    /// Looks at one frame, of any size: frames that aren't 1920x1080 are laid out as at 1920x1080
+    /// (see <see cref="DraftLayout.ToLayout"/>). Give them their own proportions, not stretched.
     /// </summary>
     public List<DraftEvent> Process(Mat frame, TimeSpan time) {
-        using var scaled = frame.Width == DraftLayout.Width && frame.Height == DraftLayout.Height
-            ? null
-            : frame.Resize(new Size(DraftLayout.Width, DraftLayout.Height), 0, 0, InterpolationFlags.Area);
+        using var scaled = DraftLayout.ToLayout(frame);
         var f = scaled ?? frame;
         using var gray = f.CvtColor(ColorConversionCodes.BGR2GRAY);
 
+        // The profile page is a window in the middle of the screen, laid out apart from the sides.
+        var wide = frame.Width * DraftLayout.Height != frame.Height * DraftLayout.Width;
+        using var centred = wide ? DraftLayout.ToLayout(frame, centred: true) : null;
+        using var centredGray = centred?.CvtColor(ColorConversionCodes.BGR2GRAY);
+
         var events = new List<DraftEvent>();
         CheckPlayerMenu(gray, time);
-        CheckProfile(f, gray, time, events);
+        CheckProfile(centred ?? f, centredGray ?? gray, time, events);
 
         using var hsv = f.CvtColor(ColorConversionCodes.BGR2HSV);
         if (Matches(gray, DraftLayout.DraftButtons, _draftButtons, 0.7)) {
@@ -469,7 +479,7 @@ public sealed class DraftDetector : IDisposable {
     }
 
     private void CheckProfile(Mat frame, Mat gray, TimeSpan time, List<DraftEvent> events) {
-        if (!Matches(gray, DraftLayout.ProfileTabs, _profileTabs, 0.7)) {
+        if (!Matches(gray, DraftLayout.ProfileTabs, _profileTabs, ProfileTabsMatch)) {
             _profileStable = 0;
             _previousProfile?.Dispose();
             _previousProfile = null;

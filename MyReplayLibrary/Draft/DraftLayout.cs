@@ -90,4 +90,65 @@ public static class DraftLayout {
     }
 
     private static Point[] Mirror(Point[] left) => [.. left, .. left.Select(p => new Point(Width - p.X, p.Y))];
+
+    /// <summary>
+    /// What is pinned to the screen's left edge on the draft screen: our team's portraits, plates
+    /// and bans, the buttons under them and the menus opened from them. Where the ban banner's
+    /// text runs, only the portraits.
+    /// </summary>
+    private static readonly Rect[] LeftAnchored = [new(0, 0, 600, 540), new(0, 540, 320, 250), new(0, 790, 600, 290)];
+
+    /// <summary>What is pinned to the right edge: the enemy's side, mirroring <see cref="LeftAnchored"/>.</summary>
+    private static readonly Rect[] RightAnchored = [.. LeftAnchored.Select(r => new Rect(Width - r.Right, r.Y, r.Width, r.Height))];
+
+    /// <summary>
+    /// The frame as the layout's 1920x1080 coordinates expect it, or null when it already is.
+    /// The game scales its UI with the window's height and pins each part to the left edge, the
+    /// right edge or the middle; at another aspect ratio (1920x1200 is 1728x1080 scaled by height)
+    /// the edges are nearer or further apart. Each part is moved to where it is at 16:9: on the
+    /// draft screen the teams' sides to the edges and the rest to the middle; with
+    /// <paramref name="centred"/>, everything to the middle, for windows such as the profile page.
+    /// What 16:9 shows beyond a narrower screen is left black.
+    /// </summary>
+    public static Mat? ToLayout(Mat frame, bool centred = false) {
+        if (frame.Width == Width && frame.Height == Height) {
+            return null;
+        }
+
+        var width = (int)Math.Round(frame.Width * (double)Height / frame.Height);
+        var scaled = frame.Resize(new Size(width, Height), 0, 0, InterpolationFlags.Area);
+        if (width == Width) {
+            return scaled;
+        }
+
+        using (scaled) {
+            var result = new Mat(Height, Width, frame.Type(), Scalar.Black);
+            var extra = Width - width;
+            Copy(new Rect(0, 0, Width, Height), extra / 2);
+            if (!centred) {
+                foreach (var area in LeftAnchored) {
+                    Copy(area, 0);
+                }
+
+                foreach (var area in RightAnchored) {
+                    Copy(area, extra);
+                }
+            }
+
+            return result;
+
+            // Puts the scaled frame's pixels that belong at `to` there, from `shift` to their left.
+            void Copy(Rect to, int shift) {
+                var x0 = Math.Max(to.Left, shift);
+                var x1 = Math.Min(to.Right, width + shift);
+                if (x1 <= x0) {
+                    return;
+                }
+
+                using var source = new Mat(scaled, new Rect(x0 - shift, to.Y, x1 - x0, to.Height));
+                using var target = new Mat(result, new Rect(x0, to.Y, x1 - x0, to.Height));
+                source.CopyTo(target);
+            }
+        }
+    }
 }

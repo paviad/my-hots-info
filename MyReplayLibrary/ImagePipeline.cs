@@ -14,12 +14,17 @@ public class ImagePipeline(string latestSs, int cornerX, int cornerY, bool redTe
 
     public Mat Image { get; set; } = null!;
 
+    /// <summary>
+    /// Cuts the region from the screenshot as laid out at 1920x1080; a screenshot at another
+    /// resolution or aspect ratio is laid out that way first (see <see cref="Draft.DraftLayout.ToLayout"/>).
+    /// </summary>
     public void FromFile(int inWidth, int inHeight) {
         // Game screenshots are never rotated; a stray EXIF orientation tag would otherwise turn
         // the image to portrait and push the crop out of bounds.
-        var preImg1 = Cv2.ImRead(latestSs, ImreadModes.Color | ImreadModes.IgnoreOrientation)
-            [new Rect(cornerX, cornerY, inWidth, inHeight)];
-        Image = preImg1;
+        using var file = Cv2.ImRead(latestSs, ImreadModes.Color | ImreadModes.IgnoreOrientation);
+        using var laidOut = Draft.DraftLayout.ToLayout(file);
+        using var region = new Mat(laidOut ?? file, new Rect(cornerX, cornerY, inWidth, inHeight));
+        Image = region.Clone();
         _init = true;
     }
 
