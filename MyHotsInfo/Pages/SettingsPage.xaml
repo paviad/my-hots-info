@@ -69,6 +69,20 @@
             <Button Text="Reset all to default" Style="{StaticResource SmallButton}" HorizontalOptions="Start"
                     IsVisible="{Binding HasChoices}" Clicked="OnResetFoldersClicked" />
 
+            <!-- Phone view -->
+            <Label Text="Phone view" Style="{StaticResource SectionTitle}" Margin="0,22,0,0"
+                   IsVisible="{Binding CanServePhoneView}" />
+            <VerticalStackLayout Spacing="10" IsVisible="{Binding CanServePhoneView}">
+                <Label Style="{StaticResource Dim}" LineBreakMode="WordWrap"
+                       Text="Shows the prematch page on your phone, for when the game has the only screen. Open the address below in the phone's browser; the phone must be on the same network. Anyone on that network can see the page, but can't change anything. The first time, Windows asks whether to let the app through the firewall: allow it on private networks." />
+                <HorizontalStackLayout Spacing="4">
+                    <CheckBox IsChecked="{Binding PhoneViewEnabled}" VerticalOptions="Center" />
+                    <Label Text="Serve the phone view on this network" VerticalOptions="Center" />
+                </HorizontalStackLayout>
+                <Label Text="{Binding PhoneViewStatus}" Style="{StaticResource Dim}" />
+                <Label Text="{Binding PhoneViewUrls}" FontSize="16" FontFamily="OpenSansSemibold" />
+            </VerticalStackLayout>
+
             <!-- Database -->
             <Label Text="Database" Style="{StaticResource SectionTitle}" Margin="0,22,0,0" />
             <Label Style="{StaticResource Dim}" LineBreakMode="WordWrap"

@@ -60,6 +60,10 @@ public static class MauiProgram {
         builder.Services.AddSingleton<ProfileWatch>();
         builder.Services.AddSingleton<ProfileScanStatus>();
         builder.Services.AddScoped<ProfileStore>();
+        builder.Services.AddSingleton<PrematchState>();
+#if WINDOWS
+        builder.Services.AddSingleton<WinUI.PhoneServer>();
+#endif
 
         var mauiApp = builder.Build();
 

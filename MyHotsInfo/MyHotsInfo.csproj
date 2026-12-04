@@ -82,6 +82,14 @@
 	  <ProjectReference Include="..\MyReplayLibrary\MyReplayLibrary.csproj" />
 	</ItemGroup>
 
+	<!-- The phone view's web server (Platforms\Windows\PhoneServer.cs) and its page -->
+	<ItemGroup Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">
+	  <FrameworkReference Include="Microsoft.AspNetCore.App" />
+	</ItemGroup>
+	<ItemGroup>
+	  <EmbeddedResource Include="Web\phone.html" LogicalName="MyHotsInfo.Web.phone.html" />
+	</ItemGroup>
+
 	<ItemGroup>
 	  <MauiXaml Update="Pages\Prematch.xaml">
 	    <Generator>MSBuild:Compile</Generator>

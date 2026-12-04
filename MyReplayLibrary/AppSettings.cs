@@ -9,6 +9,12 @@ public sealed record AppSettings {
     /// <see cref="ReplayFolder.Key"/>. A folder not in here follows <see cref="ReplayFolder.MineByDefault"/>.
     /// </summary>
     public Dictionary<string, bool> ReplayFolders { get; init; } = [];
+
+    /// <summary>Whether the app serves its prematch view to phones on the local network.</summary>
+    public bool PhoneViewEnabled { get; init; }
+
+    /// <summary>The port the phone view is served on.</summary>
+    public int PhoneViewPort { get; init; } = 8765;
 }
 
 /// <summary>

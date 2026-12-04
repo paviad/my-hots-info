@@ -20,11 +20,26 @@ public partial class SettingsPage : ContentPage {
         InitializeComponent();
         BindingContext = _vm;
         _vm.SettingsPath = store.FilePath;
+        _vm.PhoneViewToggled = on => Save(_store.Current with { PhoneViewEnabled = on });
+#if WINDOWS
+        _vm.CanServePhoneView = true;
+        var server = svcp.GetRequiredService<WinUI.PhoneServer>();
+        server.Changed += () => Dispatcher.Dispatch(() => ShowPhoneView(server));
+        ShowPhoneView(server);
+#endif
     }
+
+#if WINDOWS
+    private void ShowPhoneView(WinUI.PhoneServer server) {
+        _vm.PhoneViewStatus = server.Status;
+        _vm.PhoneViewUrls = string.Join(Environment.NewLine, server.Urls);
+    }
+#endif
 
     protected override async void OnNavigatedTo(NavigatedToEventArgs args) {
         base.OnNavigatedTo(args);
         _vm.DatabasePath = CurrentDatabasePath();
+        _vm.LoadPhoneView(_store.Current.PhoneViewEnabled);
         try {
             await LoadFolders();
         }

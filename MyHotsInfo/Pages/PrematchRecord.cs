@@ -43,6 +43,9 @@ public class PrematchSlot : INotifyPropertyChanged {
     public string? FoldedText { get; private set; }
     public bool HasFolded => _folded.Count > 0;
 
+    /// <summary>The candidates folded into <see cref="FoldedText"/>, until expanded.</summary>
+    public IReadOnlyList<PrematchCandidate> Folded => _folded;
+
     /// <summary>The hero this player locked in, filled in live during the draft.</summary>
     public DraftHeroSlot Pick { get; set; } = new();
 

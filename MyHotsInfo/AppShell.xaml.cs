@@ -26,7 +26,15 @@ public partial class AppShell : Shell, IDisposable {
         InitializeComponent();
 
         // Which folders are the owner's may have changed: scan and watch the new set.
-        svcp.GetRequiredService<SettingsStore>().Changed += () => MainThread.BeginInvokeOnMainThread(async () => {
+        var settings = svcp.GetRequiredService<SettingsStore>();
+        var folders = settings.Current.ReplayFolders;
+        settings.Changed += () => MainThread.BeginInvokeOnMainThread(async () => {
+            var now = settings.Current.ReplayFolders;
+            if (now.Count == folders.Count && !now.Except(folders).Any()) {
+                return;
+            }
+
+            folders = now;
             try {
                 await RestartScanAsync();
             }
@@ -141,6 +149,9 @@ public partial class AppShell : Shell, IDisposable {
     private async Task InitAsync() {
         await InitDbPath();
         _ = _svcp.GetRequiredService<DraftWatch>().RunAsync(_tks.Token);
+#if WINDOWS
+        _ = _svcp.GetRequiredService<WinUI.PhoneServer>().ApplyAsync();
+#endif
         await RestartScanAsync();
     }
 

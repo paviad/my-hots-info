@@ -17,11 +17,19 @@ public partial class Prematch : ContentPage, IQueryAttributable {
 
     private readonly IServiceProvider _svcp;
     private readonly MyNavigator _myNavigator;
+    private readonly PrematchState _state;
 
-    public Prematch(IServiceProvider svcp, MyNavigator myNavigator) {
+    public Prematch(IServiceProvider svcp, MyNavigator myNavigator, PrematchState state) {
         _svcp = svcp;
         _myNavigator = myNavigator;
+        _state = state;
         InitializeComponent();
+    }
+
+    /// <summary>Shares what the page shows with the phone view.</summary>
+    protected override void OnBindingContextChanged() {
+        base.OnBindingContextChanged();
+        _state.Set(BindingContext as PrematchViewModel);
     }
 
     /// <summary>Re-matches the draft's live profiles to the shown slots; unhooked when the page is rebuilt.</summary>

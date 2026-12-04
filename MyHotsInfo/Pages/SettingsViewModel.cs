@@ -18,6 +18,35 @@ public class SettingsViewModel : ObservableBase {
 
     public string? SettingsPath { get; set => SetField(ref field, value); }
 
+    /// <summary>Whether the phone view is available at all: it's served only by the Windows app.</summary>
+    public bool CanServePhoneView { get; set => SetField(ref field, value); }
+
+    /// <summary>The phone view's checkbox; <see cref="PhoneViewToggled"/> saves the change.</summary>
+    public bool PhoneViewEnabled {
+        get;
+        set {
+            if (SetField(ref field, value)) {
+                PhoneViewToggled?.Invoke(value);
+            }
+        }
+    }
+
+    public Action<bool>? PhoneViewToggled { get; set; }
+
+    /// <summary>Whether it's serving, or why not.</summary>
+    public string? PhoneViewStatus { get; set => SetField(ref field, value); }
+
+    /// <summary>The addresses to open on the phone, one per line.</summary>
+    public string? PhoneViewUrls { get; set => SetField(ref field, value); }
+
+    /// <summary>Sets the checkbox from the saved settings, without saving it again.</summary>
+    public void LoadPhoneView(bool enabled) {
+        var toggled = PhoneViewToggled;
+        PhoneViewToggled = null;
+        PhoneViewEnabled = enabled;
+        PhoneViewToggled = toggled;
+    }
+
     public void SetFolders(List<SettingsFolder> folders) {
         Folders = folders;
         HasNoFolders = folders.Count == 0;
