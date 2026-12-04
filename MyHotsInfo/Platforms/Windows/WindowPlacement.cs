@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using Microsoft.UI;
 using Microsoft.UI.Windowing;
 using Windows.Graphics;
 
@@ -21,12 +23,16 @@ public static class WindowPlacement {
         (appWindow.Presenter as OverlappedPresenter)?.Maximize();
     }
 
+    private const string GameProcess = "HeroesOfTheStorm_x64";
+
     /// <summary>
     /// Raises the window above the others, restoring it if minimized, without taking the focus:
     /// the game keeps the keyboard and mouse, and a fullscreen game isn't minimized by losing it.
+    /// Not when the window shares the game's monitor, where it would cover the game (the phone
+    /// view is for that case).
     /// </summary>
     public static void BringToFront(Microsoft.UI.Xaml.Window window) {
-        if (window.AppWindow.Presenter is not OverlappedPresenter presenter) {
+        if (window.AppWindow.Presenter is not OverlappedPresenter presenter || OnGameMonitor(window.AppWindow)) {
             return;
         }
 
@@ -39,6 +45,31 @@ public static class WindowPlacement {
         if (!presenter.IsAlwaysOnTop) {
             presenter.IsAlwaysOnTop = true;
             presenter.IsAlwaysOnTop = false;
+        }
+    }
+
+    /// <summary>
+    /// Whether the window is on the game's monitor: the one its window is on, or the primary
+    /// one, where it opens, when it isn't running.
+    /// </summary>
+    private static bool OnGameMonitor(AppWindow appWindow) {
+        var mine = DisplayArea.GetFromWindowId(appWindow.Id, DisplayAreaFallback.Nearest);
+        var game = GameWindow() is { } hwnd
+            ? DisplayArea.GetFromWindowId(Win32Interop.GetWindowIdFromWindow(hwnd), DisplayAreaFallback.Primary)
+            : DisplayArea.Primary;
+        return mine.DisplayId.Value == game.DisplayId.Value;
+    }
+
+    private static IntPtr? GameWindow() {
+        var processes = Process.GetProcessesByName(GameProcess);
+        try {
+            var hwnd = processes.Select(p => p.MainWindowHandle).FirstOrDefault(h => h != IntPtr.Zero);
+            return hwnd == IntPtr.Zero ? null : hwnd;
+        }
+        finally {
+            foreach (var p in processes) {
+                p.Dispose();
+            }
         }
     }
 
